@@ -39,8 +39,9 @@ Conditioning the decoder on the predicted tumour type did not help ($-0.009$ Dic
 ($+0.003$ against the U-Net). Region-wise B\'ezier augmentation, as registered,
 lowered Dice by 0.22 on every fold. We traced this to a label shortcut, measured
 before most folds ran: the transform writes an intensity edge onto the
-ground-truth boundary, which test images do not have. \pending{H4 and the bounded
-region arm, one sentence each.} Retraining the same U-Net on a slice-level split
+ground-truth boundary, which test images do not have. Against a single global
+B\'ezier curve, the region arm was also worse, by 0.20 Dice on every fold.
+\pending{bounded region arm, one sentence.} Retraining the same U-Net on a slice-level split
 added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
@@ -224,8 +225,8 @@ H2 & slice-avg.\ Dice & $+0.0117\ [-0.004,+0.027]$ & 0.10 & 0.85\\
    & patient-avg.\ Dice & $+0.0144\ [-0.001,+0.029]$ & 0.056 & 0.92\\
 H3 & slice-avg.\ Dice & $-0.2171\ [-0.287,-0.147]$ & 0.001 & 1.00\\
    & patient-avg.\ Dice & $-0.2145\ [-0.281,-0.148]$ & 0.001 & 1.00\\
-H4 & slice-avg.\ Dice & \pending{} & & \\
-   & patient-avg.\ Dice & \pending{} & & \\
+H4 & slice-avg.\ Dice & $-0.1999\ [-0.259,-0.141]$ & 0.001 & 1.00\\
+   & patient-avg.\ Dice & $-0.1862\ [-0.242,-0.130]$ & 0.001 & 1.00\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -239,8 +240,8 @@ U-Net are at most half a point for any tumour type: glioma $0.663\to0.665$,
 meningioma $0.894\to0.896$, pituitary $0.846\to0.851$. So the H1 null is not
 caused by imperfect type predictions. Even a perfect type label gives this
 decoder almost nothing to use, which suggests the type is already visible in
-the image features the decoder receives. Neither H1 nor H2 can become
-significant after Holm correction, whatever H4 shows.
+the image features the decoder receives. Neither H1 nor H2 is
+significant after Holm correction ($p_{\mathrm{Holm}}\ge0.11$ on both outcomes).
 
 \noindent\textbf{H3 and H4: region-wise augmentation.}
 Before folds 1--4 ran, we measured how strongly each arm marks the label
@@ -252,10 +253,14 @@ Dice of 0.5746, against 0.7914 for standard. This measurement and the prediction
 that H3 and H4 would be negative were recorded before the remaining folds.
 All five folds confirmed it. The region arm lowered Dice by 0.217
 $[-0.287,-0.147]$ slice-averaged and 0.215 patient-averaged, worse on every fold
-(Table~\ref{tab:hyp}); H3 stays significant after Holm correction whatever H4
-shows ($p_{\mathrm{Holm}}\le0.0041$ slice-averaged). Glioma suffered most: Dice fell from 0.663 to
+(Table~\ref{tab:hyp}); H3 is significant after Holm correction
+($p_{\mathrm{Holm}}=0.003$ on both outcomes). Glioma suffered most: Dice fell from 0.663 to
 0.345, and the share of glioma slices with no overlap at all rose from 133 to 477
-of 1426. \pending{H4, region vs.\ global, after folds 2--4.}
+of 1426. H4 was negative as predicted: against the global arm, the region arm
+lowered Dice by 0.200 $[-0.259,-0.141]$ slice-averaged and 0.186 $[-0.242,-0.130]$
+patient-averaged, worse on every fold ($p_{\mathrm{Holm}}=0.003$ on both
+outcomes). The global arm itself scored $0.7546\pm0.0173$, 0.017 below the
+standard arm (not a registered contrast).
 
 \noindent\textbf{Bounded region arm (exploratory).}
 On the same 100 slices, the bounded arm's median boundary step is 0.36, and 13\%
