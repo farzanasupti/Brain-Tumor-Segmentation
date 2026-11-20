@@ -50,7 +50,7 @@ B\'ezier curve, the region arm was also worse, by 0.20 Dice on every fold.
 added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
-under a patient-level split. \pending{weight-decay run, one sentence.}
+under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
 \end{abstract}
 
 \section{Introduction}
@@ -244,8 +244,11 @@ The U-Net baseline reached $0.7719\pm0.0164$ slice-averaged Dice
 reported under the same split unit \citep{yurdakul2026}. The gate therefore failed.
 An initial explanation through reporting conventions was withdrawn once the source
 protocol had been checked (deviation of 17 November). The gap stays open, and
-weight decay ($10^{-2}$ here, $10^{-4}$ in the source) is the main untested
-difference. \pending{five-fold weight-decay $10^{-4}$ run, if done before submission.}
+weight decay ($10^{-2}$ here, $10^{-4}$ in the source) was the main untested
+difference. In an exploratory five-fold run at $10^{-4}$ the U-Net reached $0.7671\pm0.0150$
+slice-averaged Dice ($0.7672\pm0.0221$ patient-averaged), $-0.0048$ [$-0.013$, $+0.003$]
+and $-0.0027$ [$-0.017$, $+0.012$] against the baseline: no gain, and too few folds
+to call it equivalent (TOST $p\ge0.34$). Weight decay does not explain the gap.
 
 \subsection{Evaluation protocol}
 \label{sec:protocol}
@@ -397,7 +400,7 @@ images, and the network learned to follow it. \pending{bounded region arm: does
 the augmentation help once the outline is gone.}
 
 Finally, the gap between our U-Net and the published 84.1 under a
-patient-level split remains open. \pending{weight-decay run.}
+patient-level split remains open. Matching the source's weight decay ($10^{-4}$) did not narrow it, so the difference lies elsewhere.
 
 \section{Limitations}
 One dataset, one architecture family, one seed per fold, and five folds, so
@@ -416,8 +419,8 @@ images. Splitting by slice instead of by patient added about five Dice points an
 made the folds look far more consistent than they are. Papers on this benchmark
 should state their split unit and aggregation, and label-aware augmentations
 should be checked for the edges they create: our region arm also lost 0.20
-Dice to a single global curve. \pending{one sentence each on the bounded arm and
-the weight-decay run.}
+Dice to a single global curve. Matching the source's weight decay did not close
+the gap to the published baseline. \pending{one sentence on the bounded arm.}
 
 \section*{Data and code availability}
 The dataset is public \citep{chengdata}. All code, the patient-level and

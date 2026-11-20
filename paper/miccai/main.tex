@@ -45,7 +45,7 @@ B\'ezier curve, the region arm was also worse, by 0.20 Dice on every fold.
 added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
-under a patient-level split. \pending{weight-decay run, one sentence.}
+under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
 \keywords{Segmentation \and Pre-registration \and Data leakage \and Data augmentation}
 \end{abstract}
 
@@ -170,8 +170,11 @@ a registered margin of $\pm0.005$ Dice.
 The U-Net reached $0.7719\pm0.0164$ slice-averaged Dice ($0.7699\pm0.0286$
 patient-averaged), 6.9 points below the 84.1 reported under a patient-level
 split~\cite{yurdakul2026}. The gate failed and the gap remains unexplained.
-Weight decay ($10^{-2}$ here, $10^{-4}$ in the source) is the main untested
-difference. \pending{exploratory five-fold run at weight decay $10^{-4}$.}
+Weight decay ($10^{-2}$ here, $10^{-4}$ in the source) was the main untested
+difference. In an exploratory five-fold run at $10^{-4}$ the U-Net reached $0.7671\pm0.0150$
+slice-averaged Dice ($0.7672\pm0.0221$ patient-averaged), $-0.0048$ [$-0.013$, $+0.003$]
+and $-0.0027$ [$-0.017$, $+0.012$] against the baseline: no gain, and too few folds
+to call it equivalent (TOST $p\ge0.34$). Weight decay does not explain the gap.
 
 \noindent\textbf{Split protocol.}
 Retraining the same model on a slice-level split (Table~\ref{tab:protocol})
@@ -310,7 +313,7 @@ images, and the network learned to follow it. \pending{bounded region arm: does
 the augmentation help once the outline is gone.}
 
 Finally, the gap between our U-Net and the published 84.1 under a
-patient-level split remains open. \pending{weight-decay run.}
+patient-level split remains open. Matching the source's weight decay ($10^{-4}$) did not narrow it, so the difference lies elsewhere.
 
 \noindent\textbf{Limitations.}
 One dataset, one architecture family, one seed per fold and five folds, so
