@@ -41,7 +41,8 @@ lowered Dice by 0.22 on every fold. We traced this to a label shortcut, measured
 before most folds ran: the transform writes an intensity edge onto the
 ground-truth boundary, which test images do not have. Against a single global
 B\'ezier curve, the region arm was also worse, by 0.20 Dice on every fold.
-\pending{bounded region arm, one sentence.} Retraining the same U-Net on a slice-level split
+With the source's bounded, smoothed curves the region arm recovered to the
+standard arm's level ($+0.005$ Dice $[-0.009,+0.019]$) but showed no clear benefit. Retraining the same U-Net on a slice-level split
 added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
@@ -269,11 +270,14 @@ standard arm (not a registered contrast).
 On the same 100 slices, the bounded arm's median boundary step is 0.36, and 13\%
 of slices exceed one standard deviation (Table~\ref{tab:step}). This is the
 standard arm's level, so the label outline is no longer written into the image.
-\pending{five-fold bounded region $-$ standard, slice- and patient-averaged Dice
-with 95\% CIs. Reading fixed before the run: a CI above zero means the
-augmentation helps once the shortcut is removed; a CI inside $\pm0.005$ means no
-benefit at the source's settings; a CI below zero means it hurts even without
-the shortcut.}
+Over five folds the bounded arm scored $0.7769\pm0.0257$ slice-averaged and
+$0.7678\pm0.0300$ patient-averaged Dice. Against the standard arm the difference
+was $+0.0050$ $[-0.009,+0.019]$ slice-averaged ($p=0.39$) and $-0.0021$
+$[-0.012,+0.008]$ patient-averaged ($p=0.59$). One fold carries most of the
+slice-averaged gain ($+0.024$ on fold 0; within $\pm0.009$ on the others). Both
+intervals contain zero and extend beyond $\pm0.005$, so by the reading fixed before
+the run the result is inconclusive: removing the shortcut recovers the 0.22 Dice
+the registered arm lost, but five folds cannot show whether region-wise curves help.
 
 \begin{table}[t]
 \centering
@@ -309,8 +313,8 @@ leaky split says nothing about new patients.
 Mask-dependent augmentation needs a check that is easy to run and rarely
 reported: measure the intensity step it creates across the label boundary. Our
 registered arm wrote the label outline into almost two thirds of the training
-images, and the network learned to follow it. \pending{bounded region arm: does
-the augmentation help once the outline is gone.}
+images, and the network learned to follow it. With the outline gone, the region arm matched the standard arm; whether it helps
+beyond that needs more folds or seeds than we ran.
 
 Finally, the gap between our U-Net and the published 84.1 under a
 patient-level split remains open. Matching the source's weight decay ($10^{-4}$) did not narrow it, so the difference lies elsewhere.
