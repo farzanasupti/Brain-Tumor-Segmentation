@@ -330,7 +330,7 @@ predictions. Even a perfect type label gives this decoder almost nothing to use.
 \label{sec:h3}
 
 Before folds 1--4 ran, we measured how strongly each arm marks the label
-boundary. Across 100 training slices, the median intensity step across the
+boundary (Fig.~\ref{fig:shortcut}). Across 100 training slices, the median intensity step across the
 tumour boundary, divided by the image standard deviation, was 0.39 for
 \emph{standard}, 0.33 for \emph{global} and 1.55 for \emph{region}. The step
 exceeded one standard deviation on 8\%, 3\% and 62\% of slices respectively. On
@@ -353,26 +353,22 @@ correction ($p_{\mathrm{Holm}}=0.003$ on both outcomes). The global arm itself
 scored $0.7546\pm0.0173$, 0.017 $[-0.032,-0.002]$ below the standard arm; this
 contrast was not registered and we do not read it as evidence either way.
 
-\begin{table}[H]
-\centering\small
-\begin{tabular}{@{}lcc@{}}
-\toprule
-arm & median step & slices $>1$ sd\\
-\midrule
-standard & 0.39 & 8\%\\
-global & 0.33 & 3\%\\
-region (registered) & 1.55 & 62\%\\
-bounded region (exploratory) & 0.36 & 13\%\\
-\bottomrule
-\end{tabular}
-\caption{Intensity step across the tumour boundary, in units of the image
-standard deviation, on 100 training slices after augmentation.}
-\label{tab:step}
-\end{table}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{shortcut.png}
+\caption{The registered region arm writes the label outline into the training
+image. (a)~One training slice under each arm, with the ground-truth outline;
+numbers give its intensity step across the outline. (b)~That step on 100
+training slices per arm: the mean of a 1-px ring inside the mask minus one
+outside, in units of the image standard deviation. Bars mark medians, the dashed
+line one standard deviation; above each arm, the median and the share of slices
+above it. Region is the registered arm, bounded region the exploratory one.}
+\label{fig:shortcut}
+\end{figure}
 
 \subsection{Bounded region arm (exploratory)}
 On the same 100 slices, the bounded arm's median boundary step is 0.36, and 13\%
-of slices exceed one standard deviation (Table~\ref{tab:step}). This is the
+of slices exceed one standard deviation (Fig.~\ref{fig:shortcut}b). This is the
 standard arm's level, so the label outline is no longer written into the image.
 Over five folds the bounded arm scored $0.7769\pm0.0257$ slice-averaged and
 $0.7678\pm0.0300$ patient-averaged Dice. Against the standard arm the difference
