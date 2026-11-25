@@ -249,7 +249,7 @@ significant after Holm correction ($p_{\mathrm{Holm}}\ge0.11$ on both outcomes).
 
 \noindent\textbf{H3 and H4: region-wise augmentation.}
 Before folds 1--4 ran, we measured how strongly each arm marks the label
-boundary. Over 100 training slices, the median intensity step across the tumour
+boundary (Fig.~\ref{fig:shortcut}). Over 100 training slices, the median intensity step across the tumour
 boundary, divided by the image standard deviation, was 0.39 (standard), 0.33
 (global) and 1.55 (region), exceeding one standard deviation on 8\%, 3\% and 62\%
 of slices. On fold 0 the region arm reached a training loss of 0.014 but a test
@@ -268,7 +268,7 @@ standard arm (not a registered contrast).
 
 \noindent\textbf{Bounded region arm (exploratory).}
 On the same 100 slices, the bounded arm's median boundary step is 0.36, and 13\%
-of slices exceed one standard deviation (Table~\ref{tab:step}). This is the
+of slices exceed one standard deviation (Fig.~\ref{fig:shortcut}b). This is the
 standard arm's level, so the label outline is no longer written into the image.
 Over five folds the bounded arm scored $0.7769\pm0.0257$ slice-averaged and
 $0.7678\pm0.0300$ patient-averaged Dice. Against the standard arm the difference
@@ -279,22 +279,18 @@ intervals contain zero and extend beyond $\pm0.005$, so by the reading fixed bef
 the run the result is inconclusive: removing the shortcut recovers the 0.22 Dice
 the registered arm lost, but five folds cannot show whether region-wise curves help.
 
-\begin{table}[t]
+\begin{figure}[t]
 \centering
-\caption{Intensity step across the tumour boundary, in units of the image
-standard deviation, on 100 training slices after augmentation.}
-\label{tab:step}
-\begin{tabular}{@{}lcc@{}}
-\toprule
-arm & median step & slices $>1$ sd\\
-\midrule
-standard & 0.39 & 8\%\\
-global & 0.33 & 3\%\\
-region (registered) & 1.55 & 62\%\\
-bounded region (exploratory) & 0.36 & 13\%\\
-\bottomrule
-\end{tabular}
-\end{table}
+\includegraphics[width=\linewidth]{shortcut.png}
+\caption{The registered region arm writes the label outline into the training
+image. (a)~One training slice under each arm, with the ground-truth outline;
+numbers give its intensity step across the outline. (b)~That step on 100
+training slices per arm: the mean of a 1-px ring inside the mask minus one
+outside, in units of the image standard deviation. Bars mark medians, the dashed
+line one standard deviation; above each arm, the median and the share of slices
+above it. Region is the registered arm, bounded region the exploratory one.}
+\label{fig:shortcut}
+\end{figure}
 
 \section{Discussion and Conclusion}
 Type conditioning did not help, and the oracle arm shows why it is unlikely
