@@ -47,6 +47,8 @@ added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
 under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
+Measuring the intensity step across the mask boundary in augmented images screens
+any mask-dependent augmentation for this shortcut before training.
 \keywords{Segmentation \and Pre-registration \and Data leakage \and Data augmentation}
 \end{abstract}
 
@@ -71,12 +73,28 @@ gave a large negative result, and the reason turned out to be more useful than
 the result itself: a mask-dependent transform can teach the network to find the
 label outline it painted, instead of the tumour.
 
-\noindent\textbf{Contributions.} (i) A pre-registered null result for
-type-conditioned decoding, with an oracle upper bound showing that even the true
-type does not help. (ii) A like-for-like measurement of the split-unit effect on
-this benchmark, including the collapse in between-fold variance it causes.
-(iii) A measured label shortcut in mask-dependent intensity augmentation, recorded
-before most of the affected runs, and a bounded variant that removes it.
+Each finding adds something that the prior work does not give. FiLM conditioning
+on the true type has helped on spinal-cord tumours~\cite{lemay2021}, but a null
+with predicted types alone cannot tell a weak type classifier from a useless
+signal; our oracle arm separates the two. Slice-level splits are known to inflate
+classification accuracy on brain MRI~\cite{yagis2021}; we measure the effect for
+segmentation with the same model and folds, and find that it also shrinks the
+between-fold spread, so error bars from leaky splits understate patient-level
+variation. Label-aware B\'ezier augmentation transforms regions cut out with the
+ground-truth mask~\cite{su2023slaug,yurdakul2026}; we show that this can write the
+label outline into the training images, and give a check that needs no training:
+the intensity step across the mask boundary in augmented images. It flagged the
+shortcut before the affected runs finished, and it applies to any augmentation
+that uses the mask.
+
+\noindent\textbf{Contributions.} (i) A training-free check for label shortcuts
+in mask-dependent augmentation, the boundary intensity step, which flagged the
+failure (a 0.22 Dice loss) before the affected folds ran and confirms that a bounded variant
+removes the cue. (ii) A pre-registered, oracle-bounded test of type-conditioned
+decoding: neither the predicted nor the true type helps, so the null is not a
+classifier failure. (iii) A like-for-like measurement of the split-unit effect
+on segmentation: a slice-level split adds 4.3--5.1 Dice points and shrinks the
+between-fold standard deviation 3--8$\times$.
 
 \section{Related Work}
 \label{sec:related}

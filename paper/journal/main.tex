@@ -52,6 +52,8 @@ added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
 under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
+Measuring the intensity step across the mask boundary in augmented images screens
+any mask-dependent augmentation for this shortcut before training.
 \end{abstract}
 
 \section{Introduction}
@@ -76,14 +78,30 @@ a large negative result, and the reason turned out to be more useful than the
 result itself: a mask-dependent transform can teach the network to find the label
 outline it painted, instead of the tumour.
 
+Each finding adds something that the prior work does not give. FiLM conditioning
+on the true type has helped on spinal-cord tumours \citep{lemay2021}, but a null
+with predicted types alone cannot tell a weak type classifier from a useless
+signal; our oracle arm separates the two. Slice-level splits are known to inflate
+classification accuracy on brain MRI \citep{yagis2021}; we measure the effect for
+segmentation with the same model and folds, and find that it also shrinks the
+between-fold spread, so error bars from leaky splits understate patient-level
+variation. Label-aware B\'ezier augmentation transforms regions cut out with the
+ground-truth mask \citep{su2023slaug,yurdakul2026}; we show that this can write the
+label outline into the training images, and give a check that needs no training:
+the intensity step across the mask boundary in augmented images. It flagged the
+shortcut before the affected runs finished, and it applies to any augmentation
+that uses the mask.
+
 Our contributions are:
 \begin{enumerate}
-\item a pre-registered null result for type-conditioned decoding, with an oracle
-upper bound showing that even the true type does not help;
-\item a like-for-like measurement of the split-unit effect on this benchmark,
-including the collapse in between-fold variance it causes;
-\item a measured label shortcut in mask-dependent intensity augmentation, recorded
-before most of the affected runs, and a bounded variant that removes it.
+\item a training-free check for label shortcuts in mask-dependent augmentation,
+the boundary intensity step, which flagged the failure (a 0.22 Dice loss) before the affected
+folds ran and confirms that a bounded variant removes the cue;
+\item a pre-registered, oracle-bounded test of type-conditioned decoding: neither
+the predicted nor the true type helps, so the null is not a classifier failure;
+\item a like-for-like measurement of the split-unit effect on segmentation: a
+slice-level split adds 4.3--5.1 Dice points and shrinks the between-fold standard
+deviation 3--8$\times$.
 \end{enumerate}
 
 \section{Related work}
@@ -201,6 +219,18 @@ and $\beta$ come from a linear projection of the condition vector, initialised t
 zero, so the conditioned network starts as an exact copy of the unconditioned
 one. Gradients flow through the posterior into the type head. The type head
 average-pools the bottleneck, applies dropout of 0.1, and ends in a linear layer.
+Figure~\ref{fig:arch} shows the conditioned network.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{architecture.pdf}
+\caption{Type-conditioned U-Net. A type head on the bottleneck predicts the
+tumour type. Its posterior $\hat p$ (or, for the oracle bound, the one-hot true
+type) drives a zero-initialised FiLM layer after every decoder stage, so
+training starts from the plain U-Net. Feature maps are given as channels
+$\cdot$ spatial size for 192-pixel inputs.}
+\label{fig:arch}
+\end{figure}
 
 \subsection{Augmentation arms}
 All arms share the same geometric augmentation (horizontal flip, rotation within
