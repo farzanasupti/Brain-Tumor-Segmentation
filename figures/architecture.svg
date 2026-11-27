@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Type-conditioned U-Net (cond_unet). Hand-written, editable source:
+     open in Inkscape / Illustrator / draw.io, or insert into PowerPoint and
+     "Convert to Shape". All labels are live <text>. architecture.pdf is
+     printed from this file (see figures/README note in the PR); edit here.
+     Sized for an LNCS text width: 830 px -> 122 mm, so 14 px text ~ 6 pt. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="510" viewBox="0 0 830 510"
+     font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#222">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7b3fa0"/>
+    </marker>
+    <style>
+      .enc  { fill:#dbe8f6; stroke:#2f6aa8; stroke-width:1.5; }
+      .dec  { fill:#dcefdc; stroke:#2e7d32; stroke-width:1.5; }
+      .bot  { fill:#cfdcef; stroke:#2f6aa8; stroke-width:1.5; }
+      .film { fill:#fde3c4; stroke:#d9822b; stroke-width:1.5; }
+      .cond { fill:#eadcf3; stroke:#7b3fa0; stroke-width:1.5; }
+      .head { fill:#f2f2f2; stroke:#555; stroke-width:1.5; }
+      .flow { fill:none; stroke:#444; stroke-width:1.6; marker-end:url(#arr); }
+      .skip { fill:none; stroke:#888; stroke-width:1.4; stroke-dasharray:6 4; marker-end:url(#arr); }
+      .bus  { fill:none; stroke:#7b3fa0; stroke-width:1.8; }
+      .busA { fill:none; stroke:#7b3fa0; stroke-width:1.8; marker-end:url(#arrP); }
+      .t    { text-anchor:middle; }
+      .b    { font-weight:bold; }
+      .s    { font-size:14px; fill:#333; }
+      .ital { font-style:italic; }
+    </style>
+  </defs>
+
+  <!-- ===== input ===== -->
+  <g id="input">
+    <rect x="10" y="23" width="60" height="60" rx="3" fill="#111"/>
+    <ellipse cx="40" cy="53" rx="23" ry="27" fill="#666"/>
+    <ellipse cx="48" cy="44" rx="8" ry="6" fill="#e6e6e6"/>
+    <text x="40" y="102" class="t s">T1-CE slice</text>
+    <text x="40" y="118" class="t s">3×192×192</text>
+  </g>
+  <path class="flow" d="M72,53 L86,53"/>
+
+  <!-- ===== encoder: conv block = 2 × (3×3 conv, BN, ReLU) ===== -->
+  <g id="encoder">
+    <rect class="enc" x="88"  y="30"  width="104" height="46" rx="6"/>
+    <text x="140" y="50"  class="t b">Conv block</text><text x="140" y="68"  class="t s">64 · 192²</text>
+    <rect class="enc" x="122" y="110" width="104" height="46" rx="6"/>
+    <text x="174" y="130" class="t b">Conv block</text><text x="174" y="148" class="t s">128 · 96²</text>
+    <rect class="enc" x="156" y="190" width="104" height="46" rx="6"/>
+    <text x="208" y="210" class="t b">Conv block</text><text x="208" y="228" class="t s">256 · 48²</text>
+    <rect class="enc" x="190" y="270" width="104" height="46" rx="6"/>
+    <text x="242" y="290" class="t b">Conv block</text><text x="242" y="308" class="t s">512 · 24²</text>
+  </g>
+  <path class="flow" d="M160,76 L160,108"/>
+  <path class="flow" d="M194,156 L194,188"/>
+  <path class="flow" d="M228,236 L228,268"/>
+  <path class="flow" d="M262,316 L262,373 L298,373"/>
+  <text x="166" y="97" class="s">max-pool 2</text>
+
+  <!-- ===== bottleneck ===== -->
+  <rect class="bot" x="300" y="350" width="116" height="46" rx="6"/>
+  <text x="358" y="370" class="t b">Bottleneck</text><text x="358" y="388" class="t s">1024 · 12²</text>
+
+  <!-- ===== decoder: up-conv 2×2, concat skip, conv block, then FiLM ===== -->
+  <g id="decoder">
+    <rect class="dec"  x="424" y="270" width="104" height="46" rx="6"/>
+    <text x="476" y="290" class="t b">Up + conv</text><text x="476" y="308" class="t s">512 · 24²</text>
+    <rect class="film" x="532" y="275" width="50" height="36" rx="5"/><text x="557" y="298" class="t b">FiLM</text>
+
+    <rect class="dec"  x="458" y="190" width="104" height="46" rx="6"/>
+    <text x="510" y="210" class="t b">Up + conv</text><text x="510" y="228" class="t s">256 · 48²</text>
+    <rect class="film" x="566" y="195" width="50" height="36" rx="5"/><text x="591" y="218" class="t b">FiLM</text>
+
+    <rect class="dec"  x="492" y="110" width="104" height="46" rx="6"/>
+    <text x="544" y="130" class="t b">Up + conv</text><text x="544" y="148" class="t s">128 · 96²</text>
+    <rect class="film" x="600" y="115" width="50" height="36" rx="5"/><text x="625" y="138" class="t b">FiLM</text>
+
+    <rect class="dec"  x="526" y="30"  width="104" height="46" rx="6"/>
+    <text x="578" y="50"  class="t b">Up + conv</text><text x="578" y="68"  class="t s">64 · 192²</text>
+    <rect class="film" x="634" y="35"  width="50" height="36" rx="5"/><text x="659" y="58"  class="t b">FiLM</text>
+  </g>
+  <path class="flow" d="M416,373 L450,373 L450,318"/>
+  <path class="flow" d="M557,275 L557,256 L510,256 L510,238"/>
+  <path class="flow" d="M591,195 L591,176 L544,176 L544,158"/>
+  <path class="flow" d="M625,115 L625,96 L578,96 L578,78"/>
+  <text x="456" y="344" class="s">up-conv 2×2</text>
+
+  <!-- ===== skip connections (concatenated) ===== -->
+  <path class="skip" d="M192,53 L524,53"/>
+  <path class="skip" d="M226,133 L490,133"/>
+  <path class="skip" d="M260,213 L456,213"/>
+  <path class="skip" d="M294,293 L422,293"/>
+  <text x="359" y="46" class="t s">skip (concatenate)</text>
+
+  <!-- ===== segmentation head ===== -->
+  <path class="flow" d="M684,53 L694,53"/>
+  <rect class="head" x="696" y="33" width="50" height="40" rx="5"/>
+  <text x="721" y="50" class="t b">1×1</text><text x="721" y="66" class="t s">conv</text>
+  <path class="flow" d="M746,53 L756,53"/>
+  <g id="output">
+    <rect x="758" y="23" width="60" height="60" rx="3" fill="#111"/>
+    <ellipse cx="796" cy="44" rx="8" ry="6" fill="#f4f4f4"/>
+    <text x="788" y="102" class="t s">Tumour mask</text>
+    <text x="788" y="118" class="t s">Dice + BCE</text>
+  </g>
+
+  <!-- ===== type head and condition selector ===== -->
+  <path class="flow" d="M358,396 L358,423"/>
+  <rect class="cond" x="280" y="425" width="156" height="76" rx="6"/>
+  <text x="358" y="446" class="t b">Type head</text>
+  <text x="358" y="466" class="t s">GAP → FC → softmax</text>
+  <text x="358" y="484" class="t s">p̂ ; CE loss × 0.2</text>
+
+  <path class="flow" d="M436,463 L450,463"/>
+  <rect class="cond" x="452" y="425" width="198" height="76" rx="6"/>
+  <text x="551" y="444" class="t b">Condition c</text>
+  <text x="551" y="461" class="t s">predicted: c = p̂ (method)</text>
+  <text x="551" y="477" class="t s">oracle: c = onehot(y)</text>
+  <text x="551" y="493" class="t s">none: c = 0</text>
+
+  <!-- conditioning bus to every FiLM layer -->
+  <path class="bus"  d="M650,463 L700,463 L700,410 L557,410"/>
+  <path class="busA" d="M557,410 L557,313"/>
+  <path class="busA" d="M591,410 L591,233"/>
+  <path class="busA" d="M625,410 L625,153"/>
+  <path class="busA" d="M659,410 L659,73"/>
+  <text x="706" y="442" class="s" fill="#7b3fa0">c → γ, β</text>
+
+  <!-- ===== FiLM definition ===== -->
+  <rect x="10" y="425" width="260" height="76" rx="6" fill="#fff8ef" stroke="#d9822b" stroke-width="1.2"/>
+  <text x="20" y="444" class="b">FiLM (every decoder stage)</text>
+  <text x="20" y="461" class="s">[γ, β] = W c + b, zero-initialised</text>
+  <text x="20" y="477" class="s">x ← x ⊙ (1 + γ) + β, per channel</text>
+  <text x="20" y="493" class="s ital">identity at start = plain U-Net</text>
+</svg>

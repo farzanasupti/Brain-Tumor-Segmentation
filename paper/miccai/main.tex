@@ -134,7 +134,18 @@ output $x$ becomes $x(1+\gamma)+\beta$, with $\gamma,\beta$ a linear projection
 of a three-dimensional condition vector. The projection is zero-initialised, so
 the conditioned network starts identical to the baseline. The condition is the
 softmax type posterior (\emph{predicted}) or the one-hot true type
-(\emph{oracle}). Loss: Dice+BCE (weight 0.5) plus type cross-entropy (weight 0.2).
+(\emph{oracle}; Fig.~\ref{fig:arch}). Loss: Dice+BCE (weight 0.5) plus type cross-entropy (weight 0.2).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{architecture.pdf}
+\caption{Type-conditioned U-Net. A type head on the bottleneck predicts the
+tumour type. Its posterior $\hat p$ (or, for the oracle bound, the one-hot true
+type) drives a zero-initialised FiLM layer after every decoder stage, so
+training starts from the plain U-Net. Feature maps are given as channels
+$\cdot$ spatial size for 192-pixel inputs.}
+\label{fig:arch}
+\end{figure}
 
 \noindent\textbf{Augmentation arms.}
 All arms share geometric augmentation (horizontal flip, rotation $\pm15^\circ$,
