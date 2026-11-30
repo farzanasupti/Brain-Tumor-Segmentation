@@ -519,6 +519,38 @@ def fit_resumes_instead_of_restarting():
 
 
 @test
+def a_resumed_cell_keeps_its_patience_count_and_a_clean_log():
+    """Killed mid-cell, the rerun must stop where an uninterrupted run would
+    and must not log an epoch twice."""
+    from engine import epochs_since_best
+    hist = [{"valid_dice": d} for d in (0.5, 0.7123456, 0.6, 0.65)]
+    assert epochs_since_best(hist, 0.71234561) == 2
+    assert epochs_since_best([], -1.0) == 0
+
+    root = os.path.join(TMP, "e7b")
+    records = make_dataset_on_disk(root, n=6)
+    train = make_loader(records, batch_size=3, image_size=32, num_workers=0)
+    valid = make_loader(records, training=False, batch_size=3, image_size=32,
+                        num_workers=0)
+    last, log = os.path.join(root, "last.pt"), os.path.join(root, "log.csv")
+
+    torch.manual_seed(0)
+    first = fit(tiny_model(), train, valid, epochs=25, lr=1e-6, patience=2,
+                last_path=last, log_path=log, verbose=False)
+    assert first["stopped_early"]
+    with open(log) as fh:                      # an epoch logged, then lost
+        extra = fh.readlines()[-1]
+    with open(log, "a") as fh:
+        fh.write(extra)
+
+    again = fit(tiny_model(), train, valid, epochs=25, lr=1e-6, patience=2,
+                last_path=last, log_path=log, verbose=False)
+    assert again["epochs_run"] == 0, "patience was reset by the resume"
+    with open(log) as fh:
+        assert len(fh.readlines()) == len(first["history"]) + 1, "duplicate log row"
+
+
+@test
 def early_stopping_fires():
     root = os.path.join(TMP, "e8")
     records = make_dataset_on_disk(root, n=6)

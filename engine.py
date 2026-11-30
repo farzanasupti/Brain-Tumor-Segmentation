@@ -184,6 +184,31 @@ def evaluate(model, loader, criterion=None, device=None, max_batches=None,
     return (metrics, rows) if per_item else metrics
 
 
+def epochs_since_best(history, best_dice):
+    """Epochs after the one that set best_dice -- the early-stopping counter.
+    History rounds valid_dice to six places, hence the tolerance. The first
+    epoch to reach the best counts: fit() needs a strict gain to reset."""
+    for i in range(len(history)):
+        dice = history[i].get("valid_dice")
+        if dice is not None and dice >= best_dice - 1e-6:
+            return len(history) - 1 - i
+    return len(history)
+
+
+def _rewrite_log(path, history):
+    """Make log.csv match the checkpoint. An epoch can be logged and then lost
+    to a crash before last.pt is saved; on resume it would be logged twice."""
+    if not path:
+        return
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=EPOCH_FIELDS)
+        writer.writeheader()
+        for row in history:
+            writer.writerow({k: row.get(k) for k in EPOCH_FIELDS})
+    os.replace(tmp, path)
+
+
 def _append_row(path, row):
     if not path:
         return
@@ -267,8 +292,17 @@ def fit(model, train_loader, valid_loader, *, epochs=150, lr=1e-4,
         return {"best_dice": best_dice, "epochs_run": 0, "history": history,
                 "stopped_early": False}
 
-    since_improved = 0
+    # Patience is counted from the checkpointed history, so an interrupted cell
+    # stops at the same epoch it would have without the interruption.
+    since_improved = epochs_since_best(history, best_dice)
+    if start_epoch:
+        _rewrite_log(log_path, history)
     stopped_early = False
+    if since_improved >= patience:
+        if verbose:
+            print(f"Already early-stopped: no improvement in {patience} epochs.")
+        return {"best_dice": best_dice, "epochs_run": 0, "history": history,
+                "stopped_early": True}
 
     for epoch in range(start_epoch, epochs):
         if hasattr(train_loader.dataset, "set_epoch"):
