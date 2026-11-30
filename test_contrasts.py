@@ -101,6 +101,30 @@ def registered_h4_is_region_minus_global():
     assert treat[1] == "unet__n-a__region" and comp[1] == "unet__n-a__global"
 
 
+@test
+def brisc_threshold_keeps_only_slices_below_it():
+    path = os.path.join(TMP, "brisc_manifest.csv")
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["slice_id", "cheng_corr"])
+        w.writerows([[0, 0.50], [1, 0.85], [2, 0.8999], [3, 0.90]])
+    assert contrasts.brisc_keep(path, 0.90) == {"0", "1", "2"}
+    assert contrasts.brisc_keep(path, 0.80) == {"0"}
+    root = os.path.join(TMP, "brisc")
+    write_slices(root, "r", "c", 0, [("x", 0.2), ("x", 0.6), ("x", 1.0)])
+    s = fold_scores(root, "r", "c", "slice-averaged", folds=(0,), keep={"0", "1"})
+    assert abs(s[0] - 0.4) < 1e-12, s
+
+
+@test
+def brisc_contrasts_mirror_the_cheng_ones_on_one_run_dir():
+    assert len(contrasts.BRISC) == 5
+    for (ra, ca), (rb, cb) in contrasts.BRISC.values():
+        assert ra == rb == "brisc-external"
+    h3 = contrasts.BRISC["BRISC H3 region Bezier - standard"]
+    assert h3[0][1] == "unet__n-a__region" and h3[1][1] == "unet__n-a__standard"
+
+
 if __name__ == "__main__":
     TMP = tempfile.mkdtemp(prefix="bts-contrasts-tests-")
     failed = 0
