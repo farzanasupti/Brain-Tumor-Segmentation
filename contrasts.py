@@ -28,6 +28,13 @@ Note that H4 is region - global, as registered, not global - standard.
 runs/brisc-external/. Exploratory and uncorrected. BRISC has no patient IDs, so
 only slice-averaged Dice is reported, at the registered de-duplication threshold
 (nearest-Cheng correlation < 0.90) and at the 0.80 sensitivity threshold.
+
+``--lgg`` reports them on TCGA-LGG (PREREGISTRATION.md, 2026-11-28): H1-H4 and the
+bounded region arm, trained and tested on runs/lgg/, slice- and patient-averaged,
+exploratory and uncorrected. It also compares the split protocols for prediction
+(2): unet/standard on the patient-level folds (runs/lgg/) against the slice-level
+folds (runs/lgg-slice-level/). That comparison is not paired, because the two
+splits have different test sets, so it gives each split's mean and between-fold SD.
 """
 
 import argparse
@@ -71,6 +78,42 @@ BRISC = {f"BRISC {name}": (("brisc-external", a[1]), ("brisc-external", b[1]))
                                EXPLORATORY["bounded region Bezier - standard"])]}
 
 BRISC_THRESHOLDS = (0.90, 0.80)
+
+#: TCGA-LGG: every cell is trained and tested within runs/lgg/.
+LGG = {f"LGG {name}": (("lgg", a[1]), ("lgg", b[1]))
+       for name, (a, b) in [*REGISTERED.items(),
+                            ("bounded region Bezier - standard",
+                             EXPLORATORY["bounded region Bezier - standard"])]}
+
+#: prediction (2): split protocol, unpaired. label -> (run, cell)
+LGG_SPLITS = {
+    "patient-level": ("lgg", "unet__n-a__standard"),
+    "slice-level": ("lgg-slice-level", "unet__n-a__standard"),
+}
+
+
+def split_protocol(runs_dir, outcome, splits=LGG_SPLITS):
+    """{label: (fold scores, mean, between-fold SD)}; empty splits are left out."""
+    out = {}
+    for label, (run, cell) in splits.items():
+        s = fold_scores(runs_dir, run, cell, outcome)
+        if s:
+            v = np.array([s[f] for f in sorted(s)])
+            sd = float(v.std(ddof=1)) if v.size >= 2 else float("nan")
+            out[label] = (s, float(v.mean()), sd)
+    return out
+
+
+def report_splits(title, results, splits=LGG_SPLITS):
+    print(f"\n{title}")
+    for label in splits:
+        if label not in results:
+            print(f"  {label}: no folds with per-slice scores yet")
+            continue
+        s, mean, sd = results[label]
+        partial = "" if len(s) == len(FOLDS) else f"  [folds {sorted(s)} only]"
+        print(f"  {label:14s} {mean:.4f}  SD {sd:.4f}{partial}")
+        print(f"    per fold {[round(s[f], 4) for f in sorted(s)]}")
 
 
 def brisc_keep(manifest, max_corr):
@@ -170,7 +213,11 @@ def main():
     parser.add_argument("--brisc", action="store_true",
                         help="report the BRISC 2025 external-test contrasts instead")
     parser.add_argument("--brisc-manifest", default="data/brisc/manifest.csv")
+    parser.add_argument("--lgg", action="store_true",
+                        help="report the TCGA-LGG contrasts instead")
     args = parser.parse_args()
+    if args.brisc and args.lgg:
+        parser.error("--brisc and --lgg are separate reports; pass one")
 
     if not HAVE_SCIPY:
         raise SystemExit("contrasts.py needs scipy")
@@ -184,6 +231,14 @@ def main():
                      f"({len(keep)} slices), slice-averaged Dice, exploratory (uncorrected)")
             report(title, family(args.runs_dir, BRISC, "slice-averaged", args.margin,
                                  keep=keep), False)
+        return
+
+    if args.lgg:
+        for outcome in OUTCOMES:
+            report(f"TCGA-LGG, {outcome} Dice, exploratory (uncorrected)",
+                   family(args.runs_dir, LGG, outcome, args.margin), False)
+            report_splits(f"TCGA-LGG split protocol, unet/standard, {outcome} Dice, "
+                          "unpaired", split_protocol(args.runs_dir, outcome))
         return
 
     groups = [("registered", REGISTERED, True), ("exploratory", EXPLORATORY, False)]
