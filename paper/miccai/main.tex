@@ -33,28 +33,24 @@ Evaluation Protocol in 2D Brain-Tumour Segmentation: A Pre-Registered Study}
 Using the tumour type to steer segmentation and remapping tumour and background
 intensities separately are two recent ideas for 2D brain-tumour segmentation. We
 tested both in a pre-registered study on the Cheng dataset (3064 slices, 233
-patients), with patient-disjoint five-fold cross-validation and a U-Net baseline.
+patients) with patient-disjoint five-fold cross-validation and a U-Net baseline.
 Conditioning the decoder on the predicted tumour type did not help ($-0.009$ Dice,
-95\% CI $[-0.025,+0.008]$), and neither did conditioning on the true type
-($+0.003$ against the U-Net). Region-wise B\'ezier augmentation, as registered,
-lowered Dice by 0.22 on every fold. We traced this to a label shortcut, measured
-before most folds ran: the transform writes an intensity edge onto the
-ground-truth boundary, which test images do not have. Against a single global
-B\'ezier curve, the region arm was also worse, by 0.20 Dice on every fold.
-With the source's bounded, smoothed curves the region arm recovered to the
-standard arm's level ($+0.005$ Dice $[-0.009,+0.019]$) but showed no clear benefit. Retraining the same U-Net on a slice-level split
-added 4.3--5.1 Dice points and shrank the between-fold standard deviation
-3--8$\times$, so error bars from leaky splits do not measure patient-level
-variation. Our baseline still sits 6.9 points below a published U-Net trained
-under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
-On a second dataset, TCGA-LGG (FLAIR, 1348 slices, 109 patients, histological
-subtype as the type), with predictions registered before training, the region arm
-again lost 0.33 Dice on every fold, the bounded arm matched the standard arm,
-conditioning gave no gain, and a slice-level split added 5.7 points. On BRISC
-2025, an external test set cleared of near-copies of Cheng images, the
-Cheng-trained region models lost 0.21 Dice.
-Measuring the intensity step across the mask boundary in augmented images screens
-any mask-dependent augmentation for this shortcut before training.
+95\% CI $[-0.025,+0.008]$), and neither did the true type ($+0.003$).
+Region-wise B\'ezier augmentation, as registered, lowered Dice by 0.22 on every
+fold, and by 0.20 against a single global curve. We traced this to a label
+shortcut, measured before most folds ran: the transform writes an intensity edge
+onto the ground-truth boundary that test images lack. With the source's bounded,
+smoothed curves the region arm recovered to the standard arm's level, with no
+clear benefit. Retraining the same U-Net on a slice-level split added 4.3--5.1
+Dice points and shrank the between-fold standard deviation 3--8$\times$, so error
+bars from leaky splits do not measure patient-level variation. On TCGA-LGG
+(histological subtype as the type), with predictions registered before
+training, the region arm lost 0.33 Dice on every fold, conditioning gave no gain,
+and a slice-level split added 5.7 points; on BRISC 2025, cleared of near-copies
+of Cheng images, Cheng-trained region models lost 0.21 Dice. Our baseline remains
+6.9 points below a published U-Net.
+Measuring the boundary intensity step in augmented images screens any
+mask-dependent augmentation for this shortcut before training.
 \keywords{Segmentation \and Pre-registration \and Data leakage \and Data augmentation}
 \end{abstract}
 
