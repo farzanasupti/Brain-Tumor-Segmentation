@@ -29,7 +29,7 @@ protocol in 2D brain-tumour segmentation: a pre-registered study}
 \affil[2]{Department of Electrical and Electronic Engineering, American International University-Bangladesh (AIUB), Dhaka, Bangladesh}
 \affil[3]{TechnoNext Software Ltd, Dhaka, Bangladesh}
 \affil[4]{Department of Computer Science and Engineering, Independent University, Bangladesh (IUB), Dhaka, Bangladesh}
-\date{Draft, 19 November 2026}
+\date{Draft, 2 December 2026}
 
 \begin{document}
 \maketitle
@@ -52,6 +52,12 @@ added 4.3--5.1 Dice points and shrank the between-fold standard deviation
 3--8$\times$, so error bars from leaky splits do not measure patient-level
 variation. Our baseline still sits 6.9 points below a published U-Net trained
 under a patient-level split. Matching the source's weight decay ($10^{-4}$) did not narrow the gap ($-0.005$ Dice, five folds).
+On a second dataset, TCGA-LGG (FLAIR, 1348 slices, 109 patients, histological
+subtype as the type), with predictions registered before training, the region arm
+again lost 0.33 Dice on every fold, the bounded arm matched the standard arm,
+conditioning gave no gain, and a slice-level split added 5.7 points. On BRISC
+2025, an external test set cleared of near-copies of Cheng images, the
+Cheng-trained region models lost 0.21 Dice.
 Measuring the intensity step across the mask boundary in augmented images screens
 any mask-dependent augmentation for this shortcut before training.
 \end{abstract}
@@ -101,7 +107,10 @@ folds ran and confirms that a bounded variant removes the cue;
 the predicted nor the true type helps, so the null is not a classifier failure;
 \item a like-for-like measurement of the split-unit effect on segmentation: a
 slice-level split adds 4.3--5.1 Dice points and shrinks the between-fold standard
-deviation 3--8$\times$.
+deviation 3--8$\times$;
+\item a replication on TCGA-LGG and an external test on BRISC 2025, with
+predictions registered in advance: the shortcut, the split effect and the absence
+of a conditioning gain all hold.
 \end{enumerate}
 
 \section{Related work}
@@ -206,6 +215,43 @@ cross-validation at patient ID (seed 42). Within each training portion, a
 patient-disjoint validation set is carved out (70/10/20 overall). For the
 protocol analysis only, a slice-level five-fold split of the same data is drawn
 with the same seed. Under it, 224 of 233 patients span more than one fold.
+
+\subsection{External datasets (exploratory)}
+\label{sec:ext-methods}
+A reviewer asked whether the findings hold beyond Cheng. We added two public
+datasets and registered the cells, a boundary-step measurement and the
+predictions on 28 November 2026, before any model was trained on or scored
+against either. Nothing on these data enters the Holm family; every contrast is
+exploratory and reported without correction.
+
+\textbf{TCGA-LGG} \citep{buda2019} provides FLAIR, pre-contrast and post-contrast
+slices with FLAIR tumour masks for 110 patients with lower-grade glioma. We use
+the FLAIR channel of the 1348 tumour-bearing slices. The type label is the
+histological subtype from the dataset's clinical table, which we checked against
+the GDC primary diagnosis: astrocytoma (33 patients, 337 slices),
+oligoastrocytoma (29, 348) and oligodendroglioma (47, 663). One patient has no
+subtype and is dropped, leaving 109. Patient-disjoint and slice-level five-fold
+splits are drawn as for Cheng, and every training setting is unchanged. We trained
+the U-Net under the standard, global, region and bounded region arms, and the
+predicted- and oracle-conditioned U-Nets under the standard arm, on the
+patient-level folds, and the U-Net under the standard arm on the slice-level folds.
+
+\textbf{BRISC 2025} \citep{fateh2026} provides T1 slices with tumour masks and
+meningioma, glioma and pituitary labels. It has no patient identifiers and reuses
+Cheng images: matching each slice to its nearest Cheng slice by the Pearson
+correlation of $32\times32$ standardised thumbnails, 1666 of its 4793 segmentation
+slices correlate at 0.99 or above, with the same type label in 1662 of them. We
+therefore use it only as an external test. We keep the 2253 slices whose nearest
+Cheng slice correlates below 0.90 (764 meningioma, 736 glioma, 753 pituitary), and
+repeat every contrast below 0.80 (1186 slices) as a sensitivity check. Every
+Cheng-trained cell is scored on these slices without retraining, so the five folds
+are five models scored on one test set. Only slice-averaged Dice is reported.
+
+The predictions were: on TCGA-LGG, region below standard and below global, with
+95\% CIs below zero; on TCGA-LGG, a slice-level split giving higher Dice and a
+smaller between-fold standard deviation; on BRISC, the region models scoring below
+the standard models. No direction was predicted for conditioning or for the
+bounded arm.
 
 \subsection{Models}
 \textbf{U-Net} (31.0M parameters) as the unconditioned baseline.
@@ -409,6 +455,108 @@ intervals contain zero and extend beyond $\pm0.005$, so by the reading fixed bef
 the run the result is inconclusive: removing the shortcut recovers the 0.22 Dice
 the registered arm lost, but five folds cannot show whether region-wise curves help.
 
+\subsection{TCGA-LGG (exploratory)}
+\label{sec:lgg}
+Before training, the boundary step on about 100 LGG training slices reproduced the
+Cheng pattern: medians 0.42 (standard), 0.38 (global), 1.93 (region) and 0.43
+(bounded region), with 0\%, 2\%, 71\% and 5\% of slices above one standard
+deviation. The U-Net reached $0.7934\pm0.0221$ slice-averaged Dice
+($0.7940\pm0.0300$ patient-averaged). Table~\ref{tab:lgg} gives the contrasts.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}llccc@{}}
+\toprule
+contrast & outcome & difference [95\% CI] & $p$ & TOST $p$\\
+\midrule
+H1 predicted -- U-Net & slice-avg. & $-0.0325\ [-0.096,+0.030]$ & 0.22 & 0.86\\
+ & patient-avg. & $-0.0248\ [-0.071,+0.022]$ & 0.21 & 0.85\\
+H2 oracle -- predicted & slice-avg. & $-0.0157\ [-0.049,+0.018]$ & 0.27 & 0.79\\
+ & patient-avg. & $-0.0109\ [-0.051,+0.029]$ & 0.49 & 0.65\\
+H3 region -- standard & slice-avg. & $-0.3278\ [-0.438,-0.218]$ & 0.001 & 1.00\\
+ & patient-avg. & $-0.3424\ [-0.438,-0.247]$ & $<0.001$ & 1.00\\
+H4 region -- global & slice-avg. & $-0.3269\ [-0.427,-0.227]$ & $<0.001$ & 1.00\\
+ & patient-avg. & $-0.3348\ [-0.415,-0.254]$ & $<0.001$ & 1.00\\
+bounded -- standard & slice-avg. & $+0.0070\ [-0.019,+0.032]$ & 0.49 & 0.58\\
+ & patient-avg. & $+0.0033\ [-0.019,+0.026]$ & 0.70 & 0.42\\
+\bottomrule
+\end{tabular}
+\caption{TCGA-LGG contrasts over five paired patient-disjoint folds. Exploratory,
+no multiplicity correction; TOST against $\pm0.005$ Dice.}
+\label{tab:lgg}
+\end{table}
+
+Both registered predictions held. The region arm lowered Dice by 0.33 against both
+the standard and the global arm, on every fold (per-fold differences $-0.23$ to
+$-0.44$), and the slices with no overlap at all rose from 25 to 275 of 1348. All
+three subtypes lost about 0.33 (astrocytoma $0.769\to0.420$, oligoastrocytoma
+$0.769\to0.461$, oligodendroglioma $0.819\to0.492$). The bounded arm scored
+$0.8004\pm0.0148$, level with the standard arm, as on Cheng; the global arm scored
+$0.7926\pm0.0106$.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+aggregation & patient-disjoint & slice-level & difference & sd ratio\\
+\midrule
+slice-averaged & $0.7934\pm0.0221$ & $0.8501\pm0.0046$ & $+0.0567$ & $4.8\times$\\
+patient-averaged & $0.7940\pm0.0300$ & $0.8501\pm0.0046$ & $+0.0561$ & $6.5\times$\\
+\bottomrule
+\end{tabular}
+\caption{TCGA-LGG: one U-Net, two split units (five folds each, unpaired). Under
+the slice-level split every slice is its own unit, so the two aggregations agree.}
+\label{tab:lgg-protocol}
+\end{table}
+
+The split effect was larger than on Cheng (Table~\ref{tab:lgg-protocol}): a
+slice-level split added 5.7 points and shrank the between-fold standard deviation
+$4.8$--$6.5\times$. Every subtype gained (astrocytoma $0.769\to0.824$,
+oligoastrocytoma $0.769\to0.850$, oligodendroglioma $0.819\to0.863$).
+
+Conditioning did not help (H1, H2). The type head reached 39\% accuracy (32--47\%
+per fold), below the 49\% share of the largest subtype, so this network cannot
+read the histological subtype from a FLAIR slice. Given the true subtype instead,
+the conditioned U-Net still scored below the plain one on every fold, by 0.048
+$[-0.106,+0.009]$ slice-averaged ($p=0.08$) and 0.036 $[-0.068,-0.003]$
+patient-averaged ($p=0.04$). Both conditioned arms also had more slices with no
+overlap (71 predicted, 80 oracle, against 25).
+
+\subsection{BRISC 2025 external test (exploratory)}
+\label{sec:brisc}
+The five Cheng-trained U-Nets scored $0.7988\pm0.0042$ on the 2253 kept slices
+(Table~\ref{tab:brisc}), above their $0.7719$ on Cheng's own test folds; the
+spread is between models, not between test sets.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{nearest Cheng $r<0.90$ (2253)} & \multicolumn{2}{c}{$r<0.80$ (1186)}\\
+contrast & difference [95\% CI] & $p$ & difference [95\% CI] & $p$\\
+\midrule
+H1 predicted -- U-Net & $-0.0187\ [-0.037,-0.001]$ & 0.046 & $-0.0263\ [-0.052,-0.001]$ & 0.046\\
+H2 oracle -- predicted & $+0.0182\ [+0.003,+0.034]$ & 0.032 & $+0.0250\ [+0.001,+0.049]$ & 0.043\\
+H3 region -- standard & $-0.2118\ [-0.268,-0.156]$ & $<0.001$ & $-0.2314\ [-0.288,-0.175]$ & $<0.001$\\
+H4 region -- global & $-0.1929\ [-0.232,-0.154]$ & $<0.001$ & $-0.1958\ [-0.234,-0.158]$ & $<0.001$\\
+bounded -- standard & $+0.0020\ [-0.005,+0.009]$ & 0.45 & $-0.0026\ [-0.011,+0.006]$ & 0.44\\
+\bottomrule
+\end{tabular}
+\caption{BRISC 2025: Cheng-trained models scored on slices whose nearest Cheng
+slice correlates below 0.90 (registered) and 0.80 (sensitivity). Slice-averaged
+Dice, five paired folds, exploratory, no multiplicity correction.}
+\label{tab:brisc}
+\end{table}
+
+The registered prediction held: the region models scored 0.212 below the standard
+models and 0.193 below the global ones, on every fold, about the loss they showed
+on Cheng's own test folds (0.217 and 0.200). The bounded models matched the
+standard ones. Conditioning behaved differently from Cheng. The type head kept
+90\% accuracy (88--92\% per fold, against 93.8\% on Cheng), yet conditioning on
+its predictions cost 0.019 Dice, with the interval just below zero; conditioning on
+the true type recovered exactly the U-Net's score (oracle minus U-Net
+$-0.0005$ $[-0.006,+0.005]$, $p=0.81$). Both thresholds give the same picture.
+
 \section{Discussion}
 Type conditioning did not help, and the oracle arm shows why it is unlikely
 to: the decoder gains almost nothing even from the true type, so there is little
@@ -417,24 +565,44 @@ duplicate information the encoder already passes on through the skip
 connections; conditioning on cardiac MRI likewise helped a network without skips more than a U-Net \citep{jacenkow2019}. We cannot rule out a small benefit; at five folds, neither
 contrast is equivalent to zero within the registered margin.
 
+The two external datasets point the same way from different sides. On TCGA-LGG
+the type is a histological subtype that the network could not predict from the
+image, and even the true subtype lowered Dice on every fold. A label the image does
+not support may only add noise to the decoder, or the auxiliary type loss may pull
+the shared encoder away from segmentation; we did not separate the two. On BRISC
+the type head stayed accurate, but under a shift in source its remaining errors
+cost Dice, and the true type only restored the U-Net's score. In none of the three
+settings did conditioning add a way to gain; on two it added a way to fail.
+
 The split unit matters as much as most architectural differences reported on
 this benchmark. A slice-level split adds about five points of Dice and makes the
 folds look far more consistent than they are, so a paper that splits by slice
 and one that splits by patient are not comparable, and a tight error bar from a
-leaky split says nothing about new patients.
+leaky split says nothing about new patients. TCGA-LGG shows the same effect, a
+little larger (5.7 points, a $4.8$--$6.5\times$ smaller spread), and the same
+direction was registered before it ran.
 
 Mask-dependent augmentation needs a check that is easy to run and rarely
 reported: measure the intensity step it creates across the label boundary. Our
 registered arm wrote the label outline into almost two thirds of the training
-images, and the network learned to follow it. With the outline gone, the region arm matched the standard arm; whether it helps
+images, and the network learned to follow it. On TCGA-LGG the check flagged the
+same arm before any training (71\% of slices above one standard deviation), and
+training confirmed it with a 0.33 Dice loss; on BRISC the Cheng-trained region
+models lost as much as on Cheng's own test folds. With the outline gone, the region arm matched the standard arm on all three; whether it helps
 beyond that needs more folds or seeds than we ran.
 
 Finally, the gap between our U-Net and the published 84.1 under a
 patient-level split remains open. Matching the source's weight decay ($10^{-4}$) did not narrow it, so the difference lies elsewhere.
 
 \section{Limitations}
-One dataset, one architecture family, one seed per fold, and five folds, so
-intervals are wide. The protocol comparison is unpaired. The registered region arm
+Two training datasets, one architecture family, one seed per fold, and five
+folds, so intervals are wide. The external analyses were registered before they
+ran but are exploratory and uncorrected. TCGA-LGG uses the FLAIR channel only, and
+its type is a histological subtype rather than a tumour class, so its conditioning
+result answers a different question from Cheng's. BRISC has no patient
+identifiers: we removed near-copies of Cheng images, but slices from Cheng
+patients that are not near-copies cannot be ruled out, and its five folds are five
+models on one test set. The protocol comparisons are unpaired. The registered region arm
 perturbs more often and more strongly than \citet{yurdakul2026}, so a negative H3
 describes this implementation, not theirs. The bounded arm tests the source's
 settings, but on a U-Net rather than their Mamba U-Net, and with a boundary band
@@ -451,10 +619,15 @@ should state their split unit and aggregation, and label-aware augmentations
 should be checked for the edges they create: our region arm also lost 0.20
 Dice to a single global curve. Matching the source's weight decay did not close
 the gap to the published baseline. With the source's settings the region arm matched the standard arm, with no clear gain.
+The augmentation and split findings held on TCGA-LGG, with predictions registered
+before training, and the augmentation finding held on BRISC 2025 as an external
+test; conditioning helped on neither.
 
 \section*{Data and code availability}
-The dataset is public \citep{chengdata}. All code, the patient-level and
-slice-level splits, the pre-registration (commit \texttt{f3a40f1}) with its dated
+All three datasets are public: Cheng \citep{chengdata}, TCGA-LGG \citep{buda2019}
+(CC BY-NC-SA 4.0) and BRISC 2025 \citep{fateh2026} (CC BY 4.0). All code, the
+patient-level and slice-level splits, the external-dataset manifests and the
+BRISC de-duplication scores, the pre-registration (commit \texttt{f3a40f1}) with its dated
 deviations, and every fold's per-slice test scores are available at
 \url{https://github.com/farzanasupti/Brain-Tumor-Segmentation}; \texttt{contrasts.py} there
 reproduces every contrast reported here from those scores.
