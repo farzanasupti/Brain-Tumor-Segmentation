@@ -108,34 +108,36 @@ shortcut, the split effect and the absence of a conditioning gain all hold.
 \label{sec:related}
 
 \noindent\textbf{Evaluation on the Cheng benchmark.}
-Studies differ in whether they split by patient or by slice. Several give only
-slice or image counts~\cite{gupta2023,rai2024,preetha2025}, and Preetha et al.\
-use a 90:10 split of slices without cross-validation~\cite{preetha2025}. Others
-split by patient~\cite{avazov2024,yurdakul2026}. Yurdakul et al.\ benchmark
-fourteen architectures under stratified group five-fold cross-validation at
-patient level. Dice ranges from 84.0 to 89.6, and a plain U-Net scores
+Some studies split by patient~\cite{avazov2024,yurdakul2026}; others give only
+slice or image counts~\cite{gupta2023,rai2024,preetha2025}, one with a single
+90:10 slice split~\cite{preetha2025}. Under patient-level five-fold
+cross-validation, fourteen architectures score 84.0--89.6 Dice, and a plain U-Net
 $84.1\pm1.6$~\cite[Table~2]{yurdakul2026}.
 
-\noindent\textbf{Leakage, aggregation and variance.}
-Slice-level splits of brain MRI inflated 2D CNN classification accuracy by
-29--55\%, and reached about 96\% on randomly labelled data~\cite{yagis2021}.
-Leakage affects at least 294 papers across 17 fields~\cite{kapoor2023}, and data
-and evaluation choices bias medical-imaging results more broadly~\cite{varoquaux2022}.
-Aggregation choices change challenge winners~\cite{maierhein2018}, metric choice
-should follow from the problem~\cite{maierhein2024}, and benchmark variance is
-large enough to produce spurious improvements~\cite{bouthillier2021}.
+\noindent\textbf{Leakage and variance.}
+Slice-level splits inflated 2D CNN classification accuracy on brain MRI by
+29--55\%~\cite{yagis2021}. Leakage is widespread across fields~\cite{kapoor2023},
+and data, metric and aggregation choices and benchmark variance all shape what
+medical-imaging comparisons report~\cite{varoquaux2022,maierhein2018,maierhein2024,bouthillier2021}.
 
 \noindent\textbf{Type conditioning.}
-FiLM conditions features through a learned per-channel scale and shift~\cite{perez2018}, and conditioning segmentation networks on non-imaging labels this way is well established. FiLM layers driven by the ground-truth tumour type raised Dice on 2D spinal-tumour slices by 5.1 points~\cite{lemay2021}, whereas FiLM on MRI contrast only matched a grid-search-tuned U-Net~\cite{vincent2020}, and conditioning on ground-truth label proportions, a proxy for heart size, helped an encoder-decoder without skip connections but gave no consistent significant gain on a U-Net~\cite{jacenkow2019}, and universal models condition their decoders or heads on task or class embeddings ~\cite{zhang2021dodnet,liu2023clip,ye2023uniseg}. On the Cheng dataset, segmentation and type classification have usually been parallel heads on a shared encoder ~\cite{rai2024}; we instead feed the network's own type posterior to FiLM layers on the decoder. Our contribution is not the mechanism but a pre-registered test of whether it helps, bounded above by an oracle that receives the true type.
+FiLM scales and shifts features per channel from a condition
+vector~\cite{perez2018}. Driven by the true tumour type, it raised Dice on
+spinal-cord tumours by 5.1 points~\cite{lemay2021}; on MRI contrast it only matched
+a tuned U-Net~\cite{vincent2020}, and on label proportions it helped a network
+without skip connections more than a U-Net~\cite{jacenkow2019}. Universal models
+condition decoders or heads on task embeddings~\cite{zhang2021dodnet,liu2023clip,ye2023uniseg}.
+On Cheng, segmentation and type classification have been parallel
+heads~\cite{rai2024}. Our contribution is not the mechanism but a pre-registered,
+oracle-bounded test of whether it helps.
 
-\noindent\textbf{B\'ezier intensity augmentation and shortcuts.}
-Models Genesis introduced monotonic cubic B\'ezier intensity
-transforms~\cite{zhou2021genesis}. They have since been used for single-source
-domain generalisation~\cite{zhou2022style}. SLAug~\cite{su2023slaug} and
-Yurdakul et al.~\cite{yurdakul2026} make them label-aware by transforming
-regions cropped with the ground-truth mask. A network uses any cue that separates
-the training labels, whether or not it exists at test time~\cite{geirhos2020}.
-A mask-dependent transform can create exactly such a cue.
+\noindent\textbf{B\'ezier augmentation and shortcuts.}
+Monotonic cubic B\'ezier intensity transforms~\cite{zhou2021genesis} are used for
+single-source domain generalisation~\cite{zhou2022style}; SLAug~\cite{su2023slaug}
+and Yurdakul et al.~\cite{yurdakul2026} make them label-aware by transforming
+regions cut out with the ground-truth mask. A network uses any cue that separates
+the training labels, even one absent at test time~\cite{geirhos2020}, and a
+mask-dependent transform can create exactly such a cue.
 
 \section{Methods}
 \label{sec:methods}
@@ -345,10 +347,9 @@ Cheng pattern: medians 0.42 (standard), 0.38 (global), 1.93 (region) and 0.43
 (bounded region), with 0\%, 2\%, 71\% and 5\% of slices above one standard
 deviation. The U-Net reached $0.7934\pm0.0221$ slice-averaged Dice
 ($0.7940\pm0.0300$ patient-averaged). Both registered predictions held
-(Table~\ref{tab:lgg}). The region arm lowered Dice by 0.33 against both the
-standard and the global arm, on every fold ($p\le0.002$), and the slices with no
-overlap at all rose from 25 to 275 of 1348. The bounded arm scored
-$0.8004\pm0.0148$, level with the standard arm. A slice-level split added 5.7 Dice
+(Table~\ref{tab:lgg}). The region arm lost 0.33 Dice on every fold, and the
+slices with no overlap at all rose from 25 to 275 of 1348; the bounded arm was
+level with the standard arm. A slice-level split added 5.7 Dice
 points slice-averaged ($0.8501\pm0.0046$) and 5.6 patient-averaged, and shrank the
 between-fold standard deviation $4.8\times$ and $6.5\times$.
 Conditioning did not help. The type head reached 39\% accuracy (32--47\% per
@@ -359,13 +360,12 @@ $[-0.106,+0.009]$ slice-averaged and $0.036$ $[-0.068,-0.003]$ patient-averaged.
 
 \noindent\textbf{External test: BRISC 2025 (exploratory).}
 The five Cheng-trained U-Nets scored $0.7988\pm0.0042$ on the 2253 kept slices.
-As predicted, the region models scored lower, by 0.212 $[-0.268,-0.156]$, and
-by 0.193 against the global models, on every fold (Table~\ref{tab:lgg}). Below
-0.80 the losses were 0.231 and 0.196. The bounded models matched the standard
-ones ($+0.002$ $[-0.005,+0.009]$). The type head kept 90\% accuracy (94\% on
-Cheng), yet predicted-type conditioning cost 0.019 $[-0.037,-0.001]$ Dice, and the
-oracle recovered it exactly: oracle minus U-Net was $-0.0005$ $[-0.006,+0.005]$.
-At 0.80 the pattern was the same ($-0.026$ and $+0.025$).
+As predicted, the region models lost about 0.2 Dice against both the standard and
+the global models on every fold, as on Cheng, and the bounded models matched the
+standard ones (Table~\ref{tab:lgg}). The type head kept 90\% accuracy (94\% on
+Cheng), yet predicted-type conditioning cost Dice, and the oracle recovered
+exactly the U-Net's score ($-0.0005$ $[-0.006,+0.005]$). Every result held
+below 0.80.
 
 \begin{table}[t]
 \centering
