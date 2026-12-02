@@ -79,30 +79,22 @@ gave a large negative result, and the reason turned out to be more useful than
 the result itself: a mask-dependent transform can teach the network to find the
 label outline it painted, instead of the tumour.
 
-Each finding adds something that the prior work does not give. FiLM conditioning
-on the true type has helped on spinal-cord tumours~\cite{lemay2021}, but a null
-with predicted types alone cannot tell a weak type classifier from a useless
-signal; our oracle arm separates the two. Slice-level splits are known to inflate
-classification accuracy on brain MRI~\cite{yagis2021}; we measure the effect for
-segmentation with the same model and folds, and find that it also shrinks the
-between-fold spread, so error bars from leaky splits understate patient-level
-variation. Label-aware B\'ezier augmentation transforms regions cut out with the
-ground-truth mask~\cite{su2023slaug,yurdakul2026}; we show that this can write the
-label outline into the training images, and give a check that needs no training:
-the intensity step across the mask boundary in augmented images. It flagged the
-shortcut before the affected runs finished, and it applies to any augmentation
-that uses the mask.
-
-\noindent\textbf{Contributions.} (i) A training-free check for label shortcuts
-in mask-dependent augmentation, the boundary intensity step, which flagged the
-failure (a 0.22 Dice loss) before the affected folds ran and confirms that a bounded variant
-removes the cue. (ii) A pre-registered, oracle-bounded test of type-conditioned
-decoding: neither the predicted nor the true type helps, so the null is not a
-classifier failure. (iii) A like-for-like measurement of the split-unit effect
-on segmentation: a slice-level split adds 4.3--5.1 Dice points and shrinks the
-between-fold standard deviation 3--8$\times$. (iv) A replication on TCGA-LGG and an
-external test on BRISC 2025, with predictions registered in advance: the
-shortcut, the split effect and the absence of a conditioning gain all hold.
+\noindent\textbf{Contributions.} (i) Label-aware B\'ezier augmentation transforms
+regions cut out with the ground-truth mask~\cite{su2023slaug,yurdakul2026}; we show
+that this can write the label outline into the training images, and give a
+training-free check for it, the intensity step across the mask boundary. It
+flagged the failure (a 0.22 Dice loss) before the affected folds ran, confirms
+that a bounded variant removes the cue, and applies to any augmentation that uses
+the mask. (ii) True-type FiLM conditioning has helped on spinal-cord
+tumours~\cite{lemay2021}, but a null with predicted types alone cannot tell a weak
+classifier from a useless signal. Our pre-registered test adds an oracle arm:
+neither the predicted nor the true type helps. (iii) Slice-level splits inflate
+classification accuracy on brain MRI~\cite{yagis2021}; for segmentation, with the
+same model and folds, they add 4.3--5.1 Dice points and shrink the between-fold
+standard deviation 3--8$\times$, so error bars from leaky splits understate
+patient-level variation. (iv) A replication on TCGA-LGG and an external test on
+BRISC 2025, with predictions registered in advance: the shortcut, the split
+effect and the absence of a conditioning gain all hold.
 
 \section{Related Work}
 \label{sec:related}
@@ -343,9 +335,8 @@ above it. Region is the registered arm, bounded region the exploratory one.}
 
 \noindent\textbf{Second dataset: TCGA-LGG (exploratory).}
 Before training, the boundary step on 100 LGG training slices reproduced the
-Cheng pattern: medians 0.42 (standard), 0.38 (global), 1.93 (region) and 0.43
-(bounded region), with 0\%, 2\%, 71\% and 5\% of slices above one standard
-deviation. The U-Net reached $0.7934\pm0.0221$ slice-averaged Dice
+Cheng pattern: median 1.93 for region (71\% of slices above one standard
+deviation), against 0.38--0.43 (0--5\%) for the other arms. The U-Net reached $0.7934\pm0.0221$ slice-averaged Dice
 ($0.7940\pm0.0300$ patient-averaged). Both registered predictions held
 (Table~\ref{tab:lgg}). The region arm lost 0.33 Dice on every fold, and the
 slices with no overlap at all rose from 25 to 275 of 1348; the bounded arm was
@@ -355,8 +346,8 @@ between-fold standard deviation $4.8\times$ and $6.5\times$.
 Conditioning did not help. The type head reached 39\% accuracy (32--47\% per
 fold), below the 49\% share of the largest subtype, so this network cannot read
 the subtype from a FLAIR slice. Given the true subtype instead, the conditioned
-U-Net still scored below the plain one on every fold, by $0.048$
-$[-0.106,+0.009]$ slice-averaged and $0.036$ $[-0.068,-0.003]$ patient-averaged.
+U-Net still scored below the plain one on every fold (by 0.048 slice-averaged,
+0.036 patient-averaged).
 
 \noindent\textbf{External test: BRISC 2025 (exploratory).}
 The five Cheng-trained U-Nets scored $0.7988\pm0.0042$ on the 2253 kept slices.
@@ -395,27 +386,22 @@ to: the decoder gains almost nothing even from the true type, so there is little
 for a better type predictor to unlock. Lemay et al.\ reported a gain of 5.1 Dice points from the true tumour type on spinal-cord tumours, also over patient-level splits~\cite{lemay2021}; on brain tumours we see none, even with the oracle. A FiLM shift on the decoder may simply
 duplicate information the encoder already passes on through the skip
 connections; conditioning on cardiac MRI likewise helped a network without skips more than a U-Net~\cite{jacenkow2019}. We cannot rule out a small benefit; at five folds, neither
-contrast is equivalent to zero within the registered margin. On TCGA-LGG, where
-the type is a histological subtype the network could not predict, even the true
-subtype lowered Dice on every fold. A label the image does not support may only
-add noise to the decoder, or the auxiliary type loss may pull the shared encoder
-away from segmentation; we did not separate the two. On BRISC, under a shift in
-source, predicted types cost Dice and true types only restored the U-Net's
-score: conditioning added a way to fail without adding a way to gain.
+contrast is equivalent to zero within the registered margin. On the external
+data conditioning only hurt: on TCGA-LGG, whose subtype the network could not
+predict, even the true subtype lowered Dice on every fold (as decoder noise or
+through the auxiliary loss; we did not separate the two), and on BRISC predicted
+types cost Dice that true types only restored.
 
 The split unit matters as much as most architectural differences reported on
 this benchmark. A slice-level split adds about five points of Dice and makes the
 folds look far more consistent than they are, so a paper that splits by slice
 and one that splits by patient are not comparable, and a tight error bar from a
-leaky split says nothing about new patients. TCGA-LGG shows the same effect
-(5.7 points, a $4.8$--$6.5\times$ smaller spread).
+leaky split says nothing about new patients. TCGA-LGG shows the same.
 
 Mask-dependent augmentation needs a check that is easy to run and rarely
 reported: measure the intensity step it creates across the label boundary. Our
 registered arm wrote the label outline into almost two thirds of the training
-images, and the network learned to follow it. On TCGA-LGG the check flagged the
-same arm before any training, and training confirmed it; on BRISC the
-Cheng-trained region models lost as much as on Cheng's own test folds. With the outline gone, the region arm matched the standard arm; whether it helps
+images, and the network learned to follow it. Both external datasets showed the same. With the outline gone, the region arm matched the standard arm; whether it helps
 beyond that needs more folds or seeds than we ran.
 
 Finally, the gap between our U-Net and the published 84.1 under a
@@ -423,9 +409,9 @@ patient-level split remains open. Matching the source's weight decay ($10^{-4}$)
 
 \noindent\textbf{Limitations.}
 Two training datasets, one architecture family, one seed per fold and five
-folds, so intervals are wide. The external analyses are exploratory; TCGA-LGG
-uses FLAIR only, and BRISC has no patient IDs, so slices from Cheng patients
-that are not near-copies cannot be ruled out.
+folds, so intervals are wide. External analyses are exploratory; TCGA-LGG is
+FLAIR only, and BRISC, lacking patient IDs, may share patients with Cheng beyond
+near-copies.
 The protocol comparison is unpaired. The registered region arm
 perturbs more often and more strongly than the source method~\cite{yurdakul2026},
 so a negative H3 describes this implementation, not theirs; the bounded arm
