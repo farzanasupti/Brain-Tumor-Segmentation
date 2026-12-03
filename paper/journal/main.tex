@@ -162,7 +162,8 @@ different aggregation methods produce different winners
 choice should follow from a structured description of the problem, not from
 convention \citep{maierhein2024}. Variance from data sampling, initialisation and
 hyperparameter choice is large enough that common comparison methods often detect
-improvements that are not there \citep{bouthillier2021}. We add two measurements for segmentation on
+improvements that are not there \citep{bouthillier2021}. On brain MRI, multiple sclerosis lesion segmenters that tie on Dice still
+differ in which lesions they detect, so a single overlap score can hide differences that matter clinically \citep{basit2026}. We add two measurements for segmentation on
 this benchmark: how much the split unit and the aggregation convention move an
 identical model, and how leakage changes the cross-validated variance itself.
 
