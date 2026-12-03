@@ -1,0 +1,315 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tcolorbox}
+\usepackage{float}
+\setlist{itemsep=2pt,topsep=4pt}
+\definecolor{note}{HTML}{F3F5F8}
+\newcommand{\cell}[1]{\texttt{#1}}
+\graphicspath{{../figures/}}
+
+\title{Type-conditioned brain-tumour segmentation on the Cheng dataset\\[2pt]
+\large Study status report}
+\author{Farzana Rahman Supti}
+\date{17 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{tcolorbox}[colback=note,colframe=black!25,boxrule=0.4pt,arc=1pt,title=\textbf{Where the study stands},coltitle=black,colbacktitle=black!8]
+\begin{itemize}[leftmargin=1.2em]
+  \item \textbf{Confirmatory study (pre-registered H1--H4).} H1 is complete and
+    \textbf{inconclusive}: type conditioning on the predicted tumour type scored
+    $-0.0088$ Dice against the plain U-Net (95\% CI $[-0.025, +0.008]$, $p=0.21$).
+    H2 is training, H3 has one of five folds, and H4 has not started.
+  \item \textbf{Baseline.} 0.7719 slice-averaged Dice under the registered
+    patient-disjoint protocol, 6.9 points below a published 84.1 obtained under the
+    same split unit. The gap is \textbf{unexplained}. Weight decay is the main
+    untested difference.
+  \item \textbf{Leakage diagnostic.} On our own model, a slice-level split adds
+    4.3--5.1 Dice points and shrinks the between-fold spread 3--8$\times$. This is
+    drafted as a separate paper.
+  \item \textbf{H3 will very likely be negative for a mechanical reason.} Our
+    region-wise augmentation paints the label boundary onto every training image.
+    It also differs from the published method it was meant to follow. Both points
+    and a prediction were recorded before the remaining folds run.
+\end{itemize}
+\end{tcolorbox}
+
+\section{Question and registered design}
+
+\textbf{Question.} Does conditioning a segmentation decoder on tumour type improve
+brain-tumour segmentation under patient-disjoint evaluation?
+
+\textbf{Data.} Cheng T1-weighted contrast-enhanced MRI \cite{chengdata,cheng2015}:
+3064 slices from 233 patients (meningioma 708, glioma 1426, pituitary 930).
+Per-patient slice counts run from 1 to 38.
+
+\textbf{Protocol} (registered 14 September 2026, before any result existed).
+Stratified group five-fold cross-validation at patient ID, seed 42, with validation
+carved out as whole patients (70/10/20). Input $192\times192$, micro-batch 8 with
+effective batch 16 by accumulation, AdamW (learning rate $10^{-4}$, weight decay
+$10^{-2}$), cosine schedule, Dice+BCE, at most 150 epochs, early stopping on
+validation Dice with patience 20. Initialisation is seeded per fold, so every arm
+within a fold starts from the same weights and sees the same geometric transforms.
+
+\textbf{Outcomes.} Co-primary: slice-averaged and patient-averaged Dice on the
+held-out fold. Secondary: IoU, HD95, ASSD and tumour-type accuracy.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lp{6.3cm}p{5.2cm}@{}}
+\toprule
+& Claim & Paired contrast (five folds)\\
+\midrule
+H1 & Conditioning on the \emph{predicted} type improves Dice over an unconditioned U-Net. & \cell{cond\_unet/predicted} $-$ \cell{unet}\\
+H2 & Conditioning on the \emph{true} type improves further: an upper bound on what a perfect type head could give. & \cell{oracle} $-$ \cell{predicted}\\
+H3 & Region-wise B\'ezier augmentation improves over standard augmentation. & \cell{region} $-$ \cell{standard}\\
+H4 & Region-wise beats a single global B\'ezier curve. & \cell{region} $-$ \cell{global}\\
+\bottomrule
+\end{tabular}
+\caption{Registered hypotheses. H1 is the main claim.}
+\end{table}
+
+\textbf{Statistics.} Paired $t$-test on the five fold-level differences, with
+Cohen's $d_z$ and a 95\% CI, and Holm correction across exactly these four
+contrasts. A ``no difference'' claim requires TOST against a registered margin of
+$\pm0.005$ Dice. Each configuration is analysed only after all five folds finish.
+
+\textbf{Credibility gate.} Before any hypothesis is tested, the baseline had to
+land within about one Dice point of the published 84.1, or the shortfall had to be
+investigated and reported first.
+
+\section{Baseline and the credibility gate}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& fold 0 & fold 1 & fold 2 & fold 3 & fold 4 & mean $\pm$ sd\\
+\midrule
+slice-averaged Dice & 0.7914 & 0.7537 & 0.7580 & 0.7851 & 0.7712 & $0.7719 \pm 0.0164$\\
+patient-averaged Dice & 0.8033 & 0.7356 & 0.7616 & 0.7952 & 0.7535 & $0.7699 \pm 0.0286$\\
+\bottomrule
+\end{tabular}
+\caption{Plain U-Net baseline, registered protocol. Pooled Dice is 0.7846.}
+\end{table}
+
+The 84.1 comes from Yurdakul et al.\ \cite{yurdakul2026} (Table 2: U-Net
+$84.1\pm1.6$, 31.0M parameters). They used stratified group five-fold
+cross-validation at patient level, the same split unit as ours, so the baseline is
+6.9 points short (5.6 if their figure is pooled). The gate therefore failed.
+
+The first investigation (September 2026) concluded that the gap came from
+reporting conventions, mainly slice-level leakage. \textbf{That conclusion was
+withdrawn on 17 November 2026}, after we checked that the source used a
+patient-level split. Its $\pm1.6$ also matches our patient-disjoint spread, not a
+leaking one. Both the correction and the decision to proceed are recorded as dated
+deviations in the pre-registration. The hypotheses are tested against our own
+baseline, never against 84.1.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lllp{5.4cm}@{}}
+\toprule
+& ours & Yurdakul et al. & status\\
+\midrule
+weight decay & $10^{-2}$ & $10^{-4}$ & \textbf{untested}; five-fold run planned (12--15 GPU-h)\\
+input size & 192 & 256 & fold 0 only: $-0.0013$\\
+baseline augmentation & geometric & not stated & ---\\
+Dice aggregation within fold & slice-averaged & not stated & ---\\
+\bottomrule
+\end{tabular}
+\caption{Remaining differences from the source protocol. Learning rate, batch,
+epochs, patience, schedule, loss weighting and parameter count all match.}
+\end{table}
+
+\section{Leakage diagnostic}
+
+To test the September hypothesis, we re-ran the same model, code and seed with the
+five-fold split drawn over slices instead of patients (224 of 233 patients then
+span more than one fold). The comparison is unpaired, because a slice-level split
+reshuffles the test sets.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+aggregation & patient-disjoint & slice-level & difference & sd ratio\\
+\midrule
+slice-averaged & $0.7719\pm0.0164$ & $0.8152\pm0.0035$ & $+0.0433$ & $4.8\times$\\
+pooled & $0.7846\pm0.0165$ & $0.8358\pm0.0054$ & $+0.0511$ & $3.0\times$\\
+patient-averaged & $0.7699\pm0.0286$ & $0.8152\pm0.0035$ & $+0.0453$ & $8.3\times$\\
+\bottomrule
+\end{tabular}
+\caption{Effect of the split unit on an identical U-Net (five folds each side).}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Variance collapse.} With nearly every patient in every fold, the
+    between-fold sd no longer measures patient-level variation. A leaking error
+    bar is a different quantity, not a smaller error bar.
+  \item \textbf{Glioma carries the gain:} $0.6627\to0.7344$ ($+0.072$), with
+    zero-Dice slices falling from 133 to 88 of 1426. Meningioma ($+0.020$) and
+    pituitary ($+0.017$) are near their ceiling.
+  \item \textbf{Extra training does not explain it.} Gain and epoch count are
+    weakly negatively correlated across folds ($r=-0.21$, $n=5$).
+  \item \textbf{One fold is not enough.} Fold 0 alone predicted about 0.805
+    pooled; five folds gave 0.8358. Fold 0 is the best patient-disjoint fold and
+    the worst leaking fold.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{protocol.png}\hfill
+\includegraphics[width=0.49\linewidth]{protocol_by_type.png}
+\caption{Left: per-fold pooled Dice under both protocols. Right: Dice by tumour type.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{protocol_epochs.png}
+\caption{Leakage gain against epochs trained, per fold.}
+\end{figure}
+
+\subsection*{What the literature reports}
+
+Each citation was checked against the paper's full text.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}p{3.1cm}p{6.6cm}p{2.1cm}p{2.6cm}@{}}
+\toprule
+paper & split as described in the paper & Dice & listed in \cite{yurdakul2026} as\\
+\midrule
+Gupta et al.\ \cite{gupta} & ``train (2485 instances), validation (274 instances), and test (305 instances)'' & F1/IoU only & slice-level\\
+Rai et al.\ \cite{rai} & image counts 2482\,/\,337\,/\,245; patients not mentioned & 94.0 & slice-level\\
+Preetha et al.\ \cite{preetha} & 90:10 split of slices, stratified by tumour type & 93.4 & 90:10\\
+Avazov et al.\ \cite{avazov} & ``split on a patient ID basis \ldots{} to prevent data leakage'' & 93.0 & slice-level (\textbf{contradicted})\\
+Yurdakul et al.\ \cite{yurdakul2026} & stratified group five-fold at patient ID & 84.1 (U-Net) & ---\\
+\bottomrule
+\end{tabular}
+\caption{Split protocols in the cited segmentation studies on this dataset.}
+\end{table}
+
+The paper draft (\texttt{paper/protocol-effect.md}, v2) presents the leakage
+measurements as its own result. It describes each study's split in that study's
+own words and reports the 84.1 gap as open.
+
+\section{Confirmatory results}
+
+\subsection*{H1: predicted-type conditioning (complete)}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+outcome & U-Net & conditioned & difference [95\% CI] & $p$ & TOST $p$\\
+\midrule
+slice-averaged Dice & 0.7719 & 0.7631 & $-0.0088\ [-0.025, +0.008]$ & 0.21 & 0.72\\
+patient-averaged Dice & 0.7699 & 0.7551 & $-0.0147\ [-0.031, +0.001]$ & 0.063 & 0.92\\
+\bottomrule
+\end{tabular}
+\caption{H1, five paired folds. The $p$ values are before Holm correction; with
+$m=4$ neither can pass. Per fold (slice-averaged): $-0.031, -0.011, -0.001, -0.001, +0.000$.}
+\end{table}
+
+Under the registered decision rules, H1 is \textbf{inconclusive}: the difference
+is not significant, and equivalence is not shown. The point estimate is negative
+on both co-primary outcomes and for every tumour type (glioma $0.6627\to0.6534$,
+meningioma $0.8940\to0.8872$, pituitary $0.8464\to0.8369$), even though the type
+head itself reaches 93.8\% accuracy. Secondary outcomes point the same way: HD95
+9.94 $\to$ 10.33 px, IoU 0.6814 $\to$ 0.6711.
+
+\subsection*{H2: oracle conditioning (running)}
+
+The H2 stage originally crashed on its first batch, because the training loop never
+passed the true type label to the model. That is fixed and covered by a regression
+test (PR \#5). Fold 0 is training and was at validation Dice 0.76 by epoch 22.
+
+\subsection*{H3 and H4: region-wise augmentation}
+
+H3 fold 0 scored 0.5746 test Dice against 0.7914 for the standard arm. Its training
+loss fell to 0.014, far below the standard arm's, while its validation Dice stayed
+near 0.60. The cause is in the design of the augmentation. Separate intensity
+curves inside and outside the ground-truth mask leave an intensity jump exactly on
+the label boundary, and test images never have it.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+arm & boundary jump / image sd (median) & slices with jump $>1$ sd\\
+\midrule
+standard & 0.39 & 8\%\\
+global & 0.33 & 3\%\\
+region & \textbf{1.55} & \textbf{62\%}\\
+\bottomrule
+\end{tabular}
+\caption{Intensity step across the tumour boundary in augmented training images (100 slices).}
+\end{table}
+
+Our arm also differs from the method it was meant to follow \cite{yurdakul2026}.
+Theirs is applied with probability 0.5, keeps control points within a 0.5 deviation
+bound of the identity, and allows boundary smoothing. Ours is applied to every
+image, unbounded and unsmoothed. Both points, and the prediction that H3 and H4
+will be negative, were recorded in the pre-registration before the remaining folds
+ran. The arm continues as registered. A negative result will be reported as a
+property of this implementation, not as a failure to replicate.
+
+\section{Engineering record}
+
+\begin{itemize}
+  \item \textbf{Augmentation redrawn every epoch in worker processes} (PR \#3).
+    Before this fix, data-loader workers could repeat the same augmentation each
+    epoch.
+  \item \textbf{Oracle path fixed} (PR \#5). The true type label now reaches
+    oracle models in both training and evaluation.
+  \item \textbf{GPU driver.} Kernel updates from 7.0.0-34 onward got no NVIDIA
+    module, because the module meta-package was held back. Fixed by upgrading the
+    driver and the module package together.
+  \item \textbf{Interrupted runs.} The grid stalled from 20 September to 17
+    November because of the driver, and on 17 November a manual suspend hung
+    training for 2.7 hours. Each run resumes from its last checkpoint, so at most
+    one epoch is lost.
+  \item \textbf{Analysis script.} \texttt{analyze.py --baseline unet/n-a/standard}
+    mis-parsed the cell name. Fixed in PR \#7; the H1 numbers are unchanged.
+\end{itemize}
+
+\section{Next steps and open decisions}
+
+\begin{enumerate}
+  \item \textbf{Finish the registered grid}: H2 (five folds), H3 (four folds), H4
+    (five folds), about 2--3 days of GPU time. Then run the full four-contrast
+    analysis with Holm correction.
+  \item \textbf{Weight-decay run}: five folds, patient-disjoint, weight decay
+    $10^{-4}$, to test the main remaining explanation for the 84.1 gap. Exploratory.
+  \item \textbf{Corrected region arm} using the published settings ($p=0.5$,
+    deviation bound 0.5, smoothed boundary). Exploratory.
+  \item \textbf{Merge PR \#5 and PR \#6.} Both also carry 11 earlier commits
+    that never reached \texttt{main}.
+  \item \textbf{Decision needed: venue.} Two papers are possible. One is the
+    registered conditioning study; H1 is currently inconclusive with a negative
+    point estimate. The other is the leakage paper, which needs no further compute.
+    The venue decides the template and the length.
+\end{enumerate}
+
+\begin{thebibliography}{9}\small
+\bibitem{chengdata} J.~Cheng. Brain Tumor Dataset. figshare, v5, 2017. doi:10.6084/m9.figshare.1512427.
+\bibitem{cheng2015} J.~Cheng et al. Enhanced performance of brain tumor classification via tumor region augmentation and partition. \emph{PLoS ONE} 10(10):e0140381, 2015.
+\bibitem{yurdakul2026} M.~Yurdakul, Ersoy, \"Ozger, Pacal. Region-wise B\'ezier intensity augmentation for domain-generalized brain tumor segmentation with a Mamba U-Net. \emph{J. Clin. Med.} 15(14):5508, 2026. doi:10.3390/jcm15145508.
+\bibitem{gupta} A.~Gupta, M.~Dixit, V.\,K.~Mishra, A.~Singh, A.~Dayal. Brain tumor segmentation from MRI images using deep learning techniques. 12th International Advanced Computing Conference, Springer, pp.~434--448; arXiv:2305.00257.
+\bibitem{avazov} K.~Avazov et al. Dynamic focus on tumor boundaries: a lightweight U-Net for MRI brain tumor segmentation. \emph{Bioengineering} 11(12):1302, 2024.
+\bibitem{rai} H.\,M.~Rai, J.~Yoo, S.~Dashkevych. Two-headed UNetEfficientNets for parallel execution of segmentation and classification of brain tumors. \emph{J. Cancer Res. Clin. Oncol.} 150:220, 2024.
+\bibitem{preetha} R.~Preetha, M.\,J.\,P.~Priyadarsini, J.\,S.~Nisha. Brain tumor segmentation using multi-scale attention U-Net with EfficientNetB4 encoder. \emph{Sci. Rep.} 15:9914, 2025.
+\end{thebibliography}
+
+\end{document}
