@@ -60,6 +60,48 @@ def paint_adds_step_in_sd_units_only_inside_region():
 
 
 @test
+def feathered_step_keeps_the_peak_but_softens_the_edge():
+    g, m = scene(noise=0)
+    regs, k = fp.regions(m)
+    m = regs["shell"]        # flat at its boundary, so any step there is painted
+    assert float(fp.natural_step(g, m)) == 0.0
+    sharp, soft = fp.paint(g, m, 1.0, "sharp", k), fp.paint(g, m, 1.0, "feather", k)
+    centre = (48, 48)
+    assert abs(int(sharp[centre]) - int(soft[centre])) <= 1   # same peak shift
+    step_sharp = float(fp.natural_step(sharp, m))
+    step_soft = float(fp.natural_step(soft, m))
+    assert step_soft < 0.7 * step_sharp, (step_sharp, step_soft)
+    try:
+        fp.paint(g, m, 1.0, "fuzzy")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unknown edge accepted")
+
+
+@test
+def clean_reference_is_written_once_per_region():
+    oracle = lambda img, box: scene()[1]
+    rows = run_probe(oracle)
+    none = [r for r in rows if r["edge"] == "none"]
+    assert len(none) == len(fp.REGIONS) and all(float(r["step"]) == 0 for r in none)
+
+
+@test
+def summary_edge_contrast_is_sharp_minus_feather_per_slice():
+    import probe_summary as ps
+    base = dict(dataset="d", model="m", fold="0", region="shell", step="1.0")
+    rows = [dict(base, slice_id="a", pid="p", edge="sharp", dice_gt="0.5", dice_region="0.9"),
+            dict(base, slice_id="a", pid="p", edge="feather", dice_gt="0.7", dice_region="0.6"),
+            dict(base, slice_id="b", pid="q", edge="sharp", dice_gt="0.4", dice_region="0.8")]
+    out = ps.edge_contrast(rows)
+    assert list(out) == [("d", "m", "shell", 1.0)]
+    (dg, dr), = out[("d", "m", "shell", 1.0)]["p"]
+    assert abs(dg + 0.2) < 1e-9 and abs(dr - 0.3) < 1e-9
+    assert "q" not in out[("d", "m", "shell", 1.0)]      # unpaired slice dropped
+
+
+@test
 def paint_clips_to_eight_bits():
     g = np.full((8, 8), 250, np.uint8)
     g[0, 0] = 0
@@ -109,8 +151,9 @@ def an_edge_follower_moves_to_the_decoy_and_an_oracle_does_not():
     follower = lambda img, box: img > 100.5
     oracle = lambda img, box: m
     rows = run_probe(follower, noise=0)
-    assert len(rows) == len(fp.REGIONS) * len(fp.STEPS)
-    shell = {float(r["step"]): r for r in rows if r["region"] == "shell"}
+    assert len(rows) == len(fp.REGIONS) * (1 + len(fp.EDGES) * (len(fp.STEPS) - 1))
+    shell = {float(r["step"]): r for r in rows
+             if r["region"] == "shell" and r["edge"] in ("none", "sharp")}
     assert float(shell[1.5]["dice_region"]) > float(shell[0.0]["dice_region"])
     assert float(shell[1.5]["dice_region"]) > 0.95
     for r in run_probe(oracle):

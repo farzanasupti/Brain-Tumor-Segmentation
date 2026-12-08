@@ -17,9 +17,19 @@ The step adds s * sd(image) to every pixel of the region (clipped to 8 bits),
 the same SD units the paper's boundary-step measure uses; the region arm's
 training images had a median step of about 1.5.
 
-For each (slice, region, s) we record Dice of the prediction against M and
-against the region. A model that relies on edges loses Dice to M and gains
-Dice to the decoy as s grows; s = 0 is the clean reference.
+Each step comes in two edges. `sharp` is the hard step above. `feather`
+multiplies the same shift by the region blurred with a Gaussian of sigma = k/2,
+so the region gets the same peak brightening, the 50 % point stays on its
+boundary, and the edge becomes a ramp. Brightening a region adds two cues at
+once: higher signal (on FLAIR a genuine tumour cue) and a sharp edge. If a
+model follows the sharp step but not the feathered one, it is tracing the edge;
+if it follows both alike, it is tracking intensity. `painted_step` records the
+boundary step (the paper's measure) of the region in the painted image, so the
+two edges can be compared on that scale.
+
+For each (slice, region, s, edge) we record Dice of the prediction against M
+and against the region. A model that relies on edges loses Dice to M and gains
+Dice to the decoy as s grows; s = 0 (edge `none`) is the clean reference.
 
 Box-prompted models (MedSAM2) always get the box a clinician would draw: the
 bounding box of M plus a 5 % margin, identical for every region and every s,
@@ -42,8 +52,10 @@ import torch
 
 STEPS = (0.0, 0.5, 1.0, 1.5)
 REGIONS = ("true", "core", "shell")
-FIELDS = ["dataset", "model", "fold", "slice_id", "pid", "region", "step", "k",
-          "natural_step", "dice_gt", "dice_region", "pred_px", "gt_px", "region_px"]
+EDGES = ("sharp", "feather")
+FIELDS = ["dataset", "model", "fold", "slice_id", "pid", "region", "step", "edge",
+          "k", "natural_step", "painted_step", "dice_gt", "dice_region",
+          "pred_px", "gt_px", "region_px"]
 
 
 # ----------------------------------------------------------------- geometry
@@ -62,12 +74,22 @@ def regions(mask):
     return out, k
 
 
-def paint(gray, region, step):
-    """gray uint8 H x W; add step * sd(gray) inside region."""
+def paint(gray, region, step, edge="sharp", k=2):
+    """gray uint8 H x W; add step * sd(gray) inside region.
+
+    edge="feather" weights the shift by the region blurred with sigma = k/2,
+    turning the step into a ramp centred on the region's boundary.
+    """
     if step == 0:
         return gray
     g = gray.astype(np.float32)
-    g[region] += step * g.std()
+    if edge == "sharp":
+        weight = region.astype(np.float32)
+    elif edge == "feather":
+        weight = cv2.GaussianBlur(region.astype(np.float32), (0, 0), max(1.0, k / 2))
+    else:
+        raise ValueError(f"unknown edge {edge!r}")
+    g += step * g.std() * weight
     return np.clip(np.round(g), 0, 255).astype(np.uint8)
 
 
@@ -85,6 +107,7 @@ def dice(a, b):
 
 
 def natural_step(gray, mask):
+    """The paper's boundary-step measure of `mask` in `gray`."""
     from shortcut_figure import boundary_step
     v = boundary_step(gray.astype(np.float32) / 255.0, mask.astype(np.float32))
     return "" if v is None else round(v, 4)
@@ -167,15 +190,19 @@ def probe(model, rows, *, dataset, name, fold="", steps=STEPS, writer=None,
             if reg.sum() == 0:
                 continue
             for s in steps:
-                pred = model(paint(gray, reg, s), box)
-                writer.writerow({
-                    "dataset": dataset, "model": name, "fold": fold,
-                    "slice_id": row["slice_id"], "pid": row["pid"], "region": rname,
-                    "step": s, "k": k, "natural_step": nat,
-                    "dice_gt": round(dice(pred, gt), 5),
-                    "dice_region": round(dice(pred, reg), 5),
-                    "pred_px": int(pred.sum()), "gt_px": int(gt.sum()),
-                    "region_px": int(reg.sum())})
+                for edge in (("none",) if s == 0 else EDGES):
+                    img = paint(gray, reg, s, edge if s else "sharp", k)
+                    pred = model(img, box)
+                    writer.writerow({
+                        "dataset": dataset, "model": name, "fold": fold,
+                        "slice_id": row["slice_id"], "pid": row["pid"],
+                        "region": rname, "step": s, "edge": edge, "k": k,
+                        "natural_step": nat,
+                        "painted_step": natural_step(img, reg),
+                        "dice_gt": round(dice(pred, gt), 5),
+                        "dice_region": round(dice(pred, reg), 5),
+                        "pred_px": int(pred.sum()), "gt_px": int(gt.sum()),
+                        "region_px": int(reg.sum())})
         if (i + 1) % 100 == 0:
             print(f"  {dataset}/{name} f{fold}: {i + 1}/{len(rows)}", flush=True)
 
