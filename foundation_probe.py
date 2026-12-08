@@ -39,6 +39,14 @@ the box of M union the region was tried and rejected: at s = 0 MedSAM2 already
 fills the larger box, so the prompt, not the edge, moves the mask.)
 Our U-Nets take no prompt; each fold's checkpoint sees only its own test
 patients.
+
+Box spill. The box caps how far a prompted model can follow the shell, so raw
+Dice to the shell is not comparable between MedSAM2 and the unprompted U-Nets.
+Every row therefore also records, against that same tumour box for every
+model, `pred_out_box_px` (predicted pixels outside it: the spill),
+`region_out_box_px` (region pixels outside it: the most a decoy can pull out)
+and `dice_region_box`, Dice to the region with both masks clipped to the box,
+which compares all models on the same footing.
 """
 
 import argparse
@@ -55,7 +63,8 @@ REGIONS = ("true", "core", "shell")
 EDGES = ("sharp", "feather")
 FIELDS = ["dataset", "model", "fold", "slice_id", "pid", "region", "step", "edge",
           "k", "natural_step", "painted_step", "dice_gt", "dice_region",
-          "pred_px", "gt_px", "region_px"]
+          "dice_region_box", "pred_px", "gt_px", "region_px",
+          "pred_out_box_px", "region_out_box_px"]
 
 
 # ----------------------------------------------------------------- geometry
@@ -91,6 +100,13 @@ def paint(gray, region, step, edge="sharp", k=2):
         raise ValueError(f"unknown edge {edge!r}")
     g += step * g.std() * weight
     return np.clip(np.round(g), 0, 255).astype(np.uint8)
+
+
+def box_mask(box, shape):
+    """bool H x W, True on pixels whose centres lie inside box (x0, y0, x1, y1)."""
+    x0, y0, x1, y1 = box
+    ys, xs = np.mgrid[:shape[0], :shape[1]]
+    return (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
 
 
 def box_of(mask, margin=0.05):
@@ -184,7 +200,9 @@ def probe(model, rows, *, dataset, name, fold="", steps=STEPS, writer=None,
             continue
         regs, k = regions(gt)
         nat = natural_step(gray, gt)
-        box = box_of(gt) if needs_box else None
+        box = box_of(gt)
+        inside = box_mask(box, gt.shape)
+        prompt = box if needs_box else None
         for rname in REGIONS:
             reg = regs[rname]
             if reg.sum() == 0:
@@ -192,7 +210,7 @@ def probe(model, rows, *, dataset, name, fold="", steps=STEPS, writer=None,
             for s in steps:
                 for edge in (("none",) if s == 0 else EDGES):
                     img = paint(gray, reg, s, edge if s else "sharp", k)
-                    pred = model(img, box)
+                    pred = model(img, prompt)
                     writer.writerow({
                         "dataset": dataset, "model": name, "fold": fold,
                         "slice_id": row["slice_id"], "pid": row["pid"],
@@ -201,8 +219,11 @@ def probe(model, rows, *, dataset, name, fold="", steps=STEPS, writer=None,
                         "painted_step": natural_step(img, reg),
                         "dice_gt": round(dice(pred, gt), 5),
                         "dice_region": round(dice(pred, reg), 5),
+                        "dice_region_box": round(dice(pred & inside, reg & inside), 5),
                         "pred_px": int(pred.sum()), "gt_px": int(gt.sum()),
-                        "region_px": int(reg.sum())})
+                        "region_px": int(reg.sum()),
+                        "pred_out_box_px": int((pred & ~inside).sum()),
+                        "region_out_box_px": int((reg & ~inside).sum())})
         if (i + 1) % 100 == 0:
             print(f"  {dataset}/{name} f{fold}: {i + 1}/{len(rows)}", flush=True)
 

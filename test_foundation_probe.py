@@ -102,6 +102,47 @@ def summary_edge_contrast_is_sharp_minus_feather_per_slice():
 
 
 @test
+def box_mask_covers_pixel_centres_inside_the_box():
+    inside = fp.box_mask(np.array([1.5, 2.0, 4.0, 3.0]), (6, 6))
+    assert inside.sum() == 3 * 2                       # x 2..4, y 2..3
+    assert inside[2, 2] and inside[3, 4] and not inside[2, 1] and not inside[4, 2]
+
+
+@test
+def spill_is_measured_against_the_tumour_box_for_every_model():
+    _, m = scene()
+    regs, _ = fp.regions(m)
+    inside = fp.box_mask(fp.box_of(m), m.shape)
+    shell = regs["shell"]
+    expected_cap = int((shell & ~inside).sum())
+    assert expected_cap > 0          # the shell pokes out of the tumour box
+    follower = lambda img, box: shell        # always predicts the shell
+    for needs_box in (False, True):
+        rows = run_probe(follower, needs_box=needs_box)
+        r = next(r for r in rows if r["region"] == "shell" and r["edge"] == "none")
+        assert int(r["pred_out_box_px"]) == expected_cap
+        assert int(r["region_out_box_px"]) == expected_cap
+        assert float(r["dice_region_box"]) == 1.0 and float(r["dice_region"]) == 1.0
+        t = next(r for r in rows if r["region"] == "true" and r["edge"] == "none")
+        assert int(t["region_out_box_px"]) == 0
+
+
+@test
+def summary_spill_and_box_metric():
+    import probe_summary as ps
+    base = dict(dataset="d", model="m", fold="0", region="shell", slice_id="a",
+                pid="p", dice_gt="0.8", pred_px="100", region_px="200",
+                pred_out_box_px="25", region_out_box_px="50")
+    rows = [dict(base, step="0.0", edge="none", dice_region="0.5", dice_region_box="0.6"),
+            dict(base, step="1.0", edge="sharp", dice_region="0.9", dice_region_box="0.7")]
+    sp = ps.spill(rows)
+    assert sp[("d", "m", "shell", 1.0, "sharp")]["p"] == [(0.25, 0.25)]
+    _, g = ps.paired(rows, "dice_region_box")
+    (dg, dr), = g[("d", "m", "shell", 1.0, "sharp")]["p"]
+    assert abs(dg) < 1e-9 and abs(dr - 0.1) < 1e-9
+
+
+@test
 def paint_clips_to_eight_bits():
     g = np.full((8, 8), 250, np.uint8)
     g[0, 0] = 0
