@@ -23,3 +23,5 @@ data/lgg/images/
 data/lgg/masks/
 data/brisc/images/
 data/brisc/masks/
+data/brats/images/
+data/brats/masks/

@@ -70,8 +70,8 @@ def axial(volume, z):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tar", required=True)
-    ap.add_argument("--out", default="data/ext/brats_msd",
-                    help="where images/ and masks/ go (gitignored)")
+    ap.add_argument("--out", default="data/brats",
+                    help="where images/ and masks/ go (gitignored under data/brats)")
     ap.add_argument("--manifest", default="data/brats/manifest.csv")
     args = ap.parse_args(argv)
 
@@ -84,6 +84,10 @@ def main(argv=None):
     for sub in ("images", "masks"):
         os.makedirs(os.path.join(args.out, sub), exist_ok=True)
     os.makedirs(os.path.dirname(args.manifest), exist_ok=True)
+
+    def rel(sub, sid):  # manifest paths resolve against the manifest's folder
+        return os.path.relpath(os.path.join(args.out, sub, sid + ".png"),
+                               os.path.dirname(os.path.abspath(args.manifest)))
 
     rows = []
     for entry in meta["training"]:
@@ -101,7 +105,7 @@ def main(argv=None):
             cv2.imwrite(os.path.join(args.out, "images", sid + ".png"), img)
             cv2.imwrite(os.path.join(args.out, "masks", sid + ".png"), msk)
             rows.append({"slice_id": sid, "pid": case, "z": z, "pick": tag,
-                         "image": f"images/{sid}.png", "mask": f"masks/{sid}.png",
+                         "image": rel("images", sid), "mask": rel("masks", sid),
                          "height": img.shape[0], "width": img.shape[1],
                          "tumor_pixels": int((msk > 0).sum())})
         print(f"{case}: {len(picks)} slices", flush=True)
