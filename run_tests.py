@@ -30,6 +30,7 @@ SUITES = {
     "test_conditioning": ("torch",),
     "test_training": ("torch", "cv2", "numpy"),
     "test_experiment": ("torch", "cv2", "numpy"),
+    "test_foundation_probe": ("torch", "cv2", "numpy"),
 }
 
 
