@@ -3,11 +3,13 @@ __pycache__/
 files/
 results/
 # Run outputs stay local except the score tables the paper's numbers come from:
-# each run's results.csv and each cell's per-slice test_slices.csv.
+# each run's results.csv, each cell's per-slice test_slices.csv and the
+# decoy-step probe's per-slice tables.
 runs/**
 !runs/**/
 !runs/*/results.csv
 !runs/*/*/test_slices.csv
+!runs/probe/*.csv
 data/images/
 data/masks/
 data/raw/
