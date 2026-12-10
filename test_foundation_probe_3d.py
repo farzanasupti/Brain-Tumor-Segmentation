@@ -202,6 +202,15 @@ def brainsegfounder_runs_end_to_end_and_returns_a_zyx_mask():
 
 
 @test
+def swinunetr_baseline_shares_brainsegfounder_inference():
+    assert fp.MODELS["swinunetr"].__mro__[1] is fp.BrainSegFounderModel
+    m = fp.MODELS["swinunetr"](ckpt=None, device="cpu")
+    assert (m.roi, m.overlap) == (128, 0.6)
+    merge = m.model.swinViT.layers1[0].downsample
+    assert type(merge).__name__ == "PatchMergingA23C7F54", type(merge)
+
+
+@test
 def resume_keeps_finished_cases_and_drops_the_last_partial_one():
     import csv
     with tempfile.TemporaryDirectory() as d:

@@ -331,8 +331,28 @@ class BrainSegFounderModel:
         return wt.transpose(2, 1, 0)
 
 
+class SwinUNETRBraTS21Model(BrainSegFounderModel):
+    """Supervised SwinUNETR baseline: MONAI's BraTS 2021 fold-0 model, no pretraining.
+
+    Project-MONAI/research-contributions SwinUNETR/BRATS21 (Hatamizadeh et al.
+    2022; Apache-2.0), checkpoint fold0_f48_ep300_4gpu_dice0_8854 from
+    MONAI-extra-test-data release 0.8.1 (zip sha256 47ba4797...; epoch 279,
+    best_acc 0.885). Its main.py trains from scratch (it never loads SSL
+    weights), and BrainSegFounder's test.py is a copy of its test.py, so the two
+    differ only in pretraining: same architecture, BraTS 2021 data and
+    brats21_folds.json split (fold 0 is the fold in BrainSegFounder's launch.sh),
+    channel order, normalisation and sliding-window inference. Trained with
+    MONAI 0.8.x, hence the same a23c7f54 patch merging. The same caveat holds:
+    BraTS 2021 contains the MSD cases.
+    """
+
+    def __init__(self, ckpt=os.path.expanduser("~/.cache/swinunetr-brats21/fold0_model.pt"),
+                 device="cuda", merging="a23c7f54"):
+        super().__init__(ckpt=ckpt, device=device, merging=merging)
+
+
 MODELS = {"sammed3d": SAMMed3DModel, "nninteractive": NNInteractiveModel,
-          "brainsegfounder": BrainSegFounderModel}
+          "brainsegfounder": BrainSegFounderModel, "swinunetr": SwinUNETRBraTS21Model}
 
 
 # --------------------------------------------------------------------- data
