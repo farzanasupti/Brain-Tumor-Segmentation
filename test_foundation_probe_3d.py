@@ -160,6 +160,31 @@ def prepare_volumes_streams_pairs_in_either_order():
             assert np.allclose(c["affine_crop"] @ [0, 0, 0, 1], z["affine"] @ start)
 
 
+@test
+def resume_keeps_finished_cases_and_drops_the_last_partial_one():
+    import csv
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "out.csv.part")
+        assert fp.resume_rows(path) == ([], set())
+        row = {f: "" for f in fp.FIELDS}
+        with open(path, "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fp.FIELDS)
+            w.writeheader()
+            for pid, n in (("A", 3), ("B", 2), ("C", 1)):
+                w.writerows([dict(row, pid=pid)] * n)
+        kept, done = fp.resume_rows(path)
+        assert done == {"A", "B"}, done
+        assert [r["pid"] for r in kept] == ["A"] * 3 + ["B"] * 2
+        with open(path, "w") as fh:
+            fh.write("other,header\n1,2\n")
+        try:
+            fp.resume_rows(path)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("a foreign header was accepted")
+
+
 if __name__ == "__main__":
     failed = 0
     for fn in RESULTS:

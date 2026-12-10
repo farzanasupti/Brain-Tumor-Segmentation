@@ -258,9 +258,11 @@ def load_case(row, raw):
 
 
 # --------------------------------------------------------------------- probe
-def probe(model, rows, *, dataset, name, steps=STEPS, writer=None, fh=None):
+def probe(model, rows, *, dataset, name, steps=STEPS, writer=None, fh=None, skip=()):
     clip = None if model.raw else (0, 255)
     for i, row in enumerate(rows):
+        if row["pid"] in skip:
+            continue
         case = load_case(row, model.raw)
         vol, gt = case["vol"], case["gt"]
         if gt.sum() == 0:
@@ -302,6 +304,27 @@ def probe(model, rows, *, dataset, name, steps=STEPS, writer=None, fh=None):
         print(f"  {dataset}/{name}: {i + 1}/{len(rows)} {row['pid']}", flush=True)
 
 
+def resume_rows(path):
+    """Rows of a partial CSV worth keeping, and the cases they finish.
+
+    A run writes a case's rows as it goes and flushes when the case ends, so a
+    killed run can leave the last case half-written: its rows are dropped and
+    the case is run again. A file with another header is refused, not mixed.
+    """
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return [], set()
+    with open(path, newline="") as fh:
+        reader = csv.DictReader(fh)
+        if reader.fieldnames != FIELDS:
+            raise SystemExit(f"{path}: header differs from this script's; not resuming")
+        rows = list(reader)
+    if not rows:
+        return [], set()
+    last = rows[-1]["pid"]
+    kept = [r for r in rows if r["pid"] != last]
+    return kept, {r["pid"] for r in kept}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dataset", default="brats3d", help="label written to the CSV")
@@ -309,15 +332,23 @@ def main(argv=None):
     ap.add_argument("--model", required=True, choices=sorted(MODELS))
     ap.add_argument("--limit", type=int, help="first N cases only (smoke test)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--resume", action="store_true",
+                    help="keep the finished cases already in --out and run only the rest")
     args = ap.parse_args(argv)
 
     rows = read_manifest(args.manifest)[: args.limit]
     model = MODELS[args.model]()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    kept, done = resume_rows(args.out) if args.resume else ([], set())
+    if done:
+        print(f"resuming {args.out}: {len(done)} cases kept, the last partial one rerun", flush=True)
     with open(args.out, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
-        probe(model, rows, dataset=args.dataset, name=args.model, writer=writer, fh=fh)
+        writer.writerows(kept)
+        fh.flush()
+        probe(model, rows, dataset=args.dataset, name=args.model, writer=writer, fh=fh,
+              skip=done)
     print("wrote", args.out)
 
 
