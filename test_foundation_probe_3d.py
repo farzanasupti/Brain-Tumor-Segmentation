@@ -161,6 +161,47 @@ def prepare_volumes_streams_pairs_in_either_order():
 
 
 @test
+def brainsegfounder_inputs_follow_their_channel_order_axes_and_zscore():
+    m = fp.BrainSegFounderModel.__new__(fp.BrainSegFounderModel)
+    rng = np.random.default_rng(0)
+    shape = (5, 6, 7)  # z, y, x
+    flair, t1w, t1gd, t2w = (rng.uniform(1, 100, shape).astype(np.float32) for _ in range(4))
+    for a in (flair, t1w, t1gd, t2w):
+        a[0] = 0  # background stays 0 and is left out of the statistics
+    m.prepare({"others": np.stack([t1w, t1gd, t2w])})
+    x = m.inputs(flair)
+    assert x.shape == (1, 4, 7, 6, 5), x.shape
+    for c, src in enumerate((flair, t1gd, t1w, t2w)):  # FLAIR, T1ce, T1, T2
+        nz = src != 0
+        want = (src[nz] - src[nz].mean()) / src[nz].std()
+        got = x[0, c].numpy().transpose(2, 1, 0)
+        assert np.allclose(got[nz], want, atol=1e-5), c
+        assert (got[~nz] == 0).all(), c
+
+
+@test
+def brainsegfounder_merging_reproduces_monai_a23c7f54_order():
+    import torch
+    from monai.networks.nets.swin_unetr import PatchMerging
+    old, new = fp._patch_merging_a23c7f54()(dim=1), PatchMerging(dim=1)
+    for layer in (old, new):  # expose the raw concatenation
+        layer.norm, layer.reduction = torch.nn.Identity(), torch.nn.Identity()
+    x = torch.arange(8.0).reshape(1, 2, 2, 2, 1)  # value = 4 d + 2 h + w
+    assert old(x).flatten().tolist() == [0, 4, 2, 1, 5, 2, 1, 7]  # x5 = x2, x6 = x3
+    assert new(x).flatten().tolist() == [0, 4, 2, 1, 6, 5, 3, 7]
+
+
+@test
+def brainsegfounder_runs_end_to_end_and_returns_a_zyx_mask():
+    m = fp.BrainSegFounderModel(ckpt=None, device="cpu")  # untrained net: shapes only
+    m.roi, m.overlap = 64, 0.25
+    vol = np.random.default_rng(1).uniform(0, 50, (40, 48, 56)).astype(np.float32)
+    m.prepare({"others": np.stack([vol, vol, vol])})
+    pred = m(vol)
+    assert pred.shape == vol.shape and pred.dtype == bool, (pred.shape, pred.dtype)
+
+
+@test
 def resume_keeps_finished_cases_and_drops_the_last_partial_one():
     import csv
     with tempfile.TemporaryDirectory() as d:

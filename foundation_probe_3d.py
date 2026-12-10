@@ -233,7 +233,99 @@ class NNInteractiveModel:
         return target.numpy() > 0
 
 
-MODELS = {"sammed3d": SAMMed3DModel, "nninteractive": NNInteractiveModel}
+def _patch_merging_a23c7f54():
+    """MONAI a23c7f54's 3D PatchMerging, sub-grid order included (see BrainSegFounderModel)."""
+    from monai.networks.nets.swin_unetr import PatchMergingV2
+    import torch.nn.functional as F
+
+    class PatchMergingA23C7F54(PatchMergingV2):
+        def forward(self, x):
+            b, d, h, w, c = x.shape
+            if d % 2 or h % 2 or w % 2:
+                x = F.pad(x, (0, 0, 0, d % 2, 0, w % 2, 0, h % 2))  # their order, verbatim
+            x = torch.cat([x[:, 0::2, 0::2, 0::2], x[:, 1::2, 0::2, 0::2],
+                           x[:, 0::2, 1::2, 0::2], x[:, 0::2, 0::2, 1::2],
+                           x[:, 1::2, 0::2, 1::2], x[:, 0::2, 1::2, 0::2],
+                           x[:, 0::2, 0::2, 1::2], x[:, 1::2, 1::2, 1::2]], -1)
+            return self.reduction(self.norm(x))
+
+    return PatchMergingA23C7F54
+
+
+class BrainSegFounderModel:
+    """BrainSegFounder (Cox et al. 2024, Medical Image Analysis), BraTS fine-tune.
+
+    No prompt: a SwinUNETR (feature size 48) fine-tuned on BraTS 2021 after
+    UK Biobank + BraTS self-supervised pretraining. Weights:
+    model_weights_BRATS-finetune.pt from huggingface.co/smilelab/BrainSegFounder
+    (UK Biobank MTA terms), loaded with weights_only=True and strict.
+    Mirrors downstream/BraTS/finetuning/test.py in lab-smile/BrainSegFounder:
+    four channels in their brats21_folds.json order (FLAIR, T1ce, T1, T2),
+    NormalizeIntensity(nonzero=True, channel_wise=True), sliding windows of
+    128^3 with overlap 0.6, sigmoid > 0.5; channel 1 of (TC, WT, ET) is the
+    whole tumour. Axes go back to NIfTI (x, y, z), as MONAI's LoadImage reads them.
+
+    Input: the raw FLAIR (painted) plus the other three sequences unchanged
+    from prepare_brats_volumes.py's 8-bit copies (raw is kept for FLAIR only).
+    Channel-wise z-scoring makes the 8-bit rescale linear up to its 0.5/99.5
+    percentile clip, so only the clip differs from their raw input.
+    Caveat: BraTS 2021 contains the MSD Task01 cases, so the clean Dice is
+    optimistic; the probe's within-model contrasts are what matter.
+
+    Patch merging: their README pins MONAI commit a23c7f54 (2022-06-12), whose
+    3D PatchMerging concatenates the eight 2x2x2 sub-grids with two repeated
+    (x5 = x2, x6 = x3) and two never used; MONAI 1.6's "merging" has the
+    corrected order. Same shapes, so a strict load cannot tell them apart;
+    `merging="a23c7f54"` (default) rebuilds the old layer, "monai" keeps 1.6's.
+    """
+
+    raw = True
+    roi = 128
+    overlap = 0.6
+
+    def __init__(self, ckpt=os.path.expanduser(
+            "~/.cache/brainsegfounder/model_weights_BRATS-finetune.pt"), device="cuda",
+            merging="a23c7f54"):
+        from monai.networks.nets import SwinUNETR
+        down = {"a23c7f54": _patch_merging_a23c7f54(), "monai": "merging"}[merging]
+        model = SwinUNETR(in_channels=4, out_channels=3, feature_size=48,
+                          depths=(2, 2, 2, 2), num_heads=(3, 6, 12, 24),
+                          drop_rate=0.0, attn_drop_rate=0.0, dropout_path_rate=0.0,
+                          downsample=down)
+        if ckpt is not None:
+            state = torch.load(ckpt, map_location="cpu", weights_only=True)
+            state = state.get("state_dict", state)
+            model.load_state_dict(state, strict=True)
+        self.model = model.to(device).eval()
+        self.device = device
+
+    def prepare(self, case):
+        self.others = case["others"]  # T1w, T1gd, T2w (MSD order), never painted
+
+    def inputs(self, vol):
+        """1 x 4 x X x Y x Z float tensor: FLAIR, T1ce, T1, T2, each z-scored."""
+        t1w, t1gd, t2w = self.others
+        chans = [vol, t1gd, t1w, t2w]
+        out = np.zeros((4,) + vol.shape[::-1], np.float32)
+        for c, a in enumerate(chans):
+            a = np.asarray(a, np.float32).transpose(2, 1, 0)
+            nz = a != 0
+            if nz.any():
+                mu, sd = a[nz].mean(), a[nz].std()
+                out[c][nz] = (a[nz] - mu) / (sd if sd > 0 else 1.0)
+        return torch.from_numpy(out)[None]
+
+    @torch.no_grad()
+    def __call__(self, vol):
+        from monai.inferers import sliding_window_inference
+        x = self.inputs(vol).to(self.device)
+        logits = sliding_window_inference(x, (self.roi,) * 3, 1, self.model, overlap=self.overlap)
+        wt = (torch.sigmoid(logits[0, 1]) > 0.5).cpu().numpy()
+        return wt.transpose(2, 1, 0)
+
+
+MODELS = {"sammed3d": SAMMed3DModel, "nninteractive": NNInteractiveModel,
+          "brainsegfounder": BrainSegFounderModel}
 
 
 # --------------------------------------------------------------------- data
@@ -249,12 +341,13 @@ def read_manifest(path):
 def load_case(row, raw):
     with np.load(row["file"]) as z:
         vol = z["flair_raw"] if raw else z["image"][FLAIR]
+        others = z["image"][1:]  # T1w, T1gd, T2w, 8-bit, for multi-sequence models
         gt = z["label"] > 0
         bbox, affine = z["bbox"], z["affine"]
     # The crop's own affine: shift the origin to its first (x, y, z) voxel.
     shift = np.eye(4)
     shift[:3, 3] = [bbox[2, 0], bbox[1, 0], bbox[0, 0]]
-    return {"vol": vol, "gt": gt, "affine_crop": affine @ shift}
+    return {"vol": vol, "gt": gt, "affine_crop": affine @ shift, "others": others}
 
 
 # --------------------------------------------------------------------- probe
