@@ -211,6 +211,40 @@ def swinunetr_baseline_shares_brainsegfounder_inference():
 
 
 @test
+def nnunet_folds_are_nnunet_v1s_seeded_five_fold_split():
+    keys = [f"BRATS_{i:03d}" for i in range(484, 0, -1)]  # order must not matter
+    folds = fp.nnunet_v1_folds(keys)
+    assert folds == fp.nnunet_v1_folds(sorted(keys))
+    sizes = sorted(np.bincount(list(folds.values())).tolist())
+    assert sizes == [96, 97, 97, 97, 97], sizes
+    from sklearn.model_selection import KFold  # what do_split does, written out
+    _, val0 = next(KFold(5, shuffle=True, random_state=12345).split(np.sort(keys)))
+    assert {k for k, f in folds.items() if f == 0} == set(np.sort(keys)[val0])
+
+
+@test
+def nnunet_inputs_crop_to_filled_nonzero_union_and_zscore_inside():
+    m = fp.NNUNetV1Model.__new__(fp.NNUNetV1Model)
+    rng = np.random.default_rng(2)
+    vol = np.zeros((10, 12, 14), np.float32)
+    vol[2:8, 3:9, 4:11] = rng.uniform(5, 50, (6, 6, 7))
+    vol[4, 5, 6] = 0  # an interior hole: filled, so normalised like brain
+    others = np.zeros((3,) + vol.shape, np.float32)
+    others[:, 2:8, 3:9, 4:12] = rng.uniform(1, 9, (3, 6, 6, 8))  # one column wider
+    m.others = others
+    data, sl = m.inputs(vol)
+    assert sl == (slice(2, 8), slice(3, 9), slice(4, 12)), sl
+    assert data.shape == (4, 6, 6, 8)
+    mask = np.ones((6, 6, 8), bool)  # union of non-zero, hole filled
+    for c in range(4):
+        d = data[c]
+        assert abs(d[mask].mean()) < 1e-5 and abs(d[mask].std() - 1) < 1e-3, c
+    flair = vol[sl]
+    want = (flair - flair.mean()) / (flair.std() + 1e-8)
+    assert np.allclose(data[0], want, atol=1e-5)
+
+
+@test
 def resume_keeps_finished_cases_and_drops_the_last_partial_one():
     import csv
     with tempfile.TemporaryDirectory() as d:

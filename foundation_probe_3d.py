@@ -351,8 +351,130 @@ class SwinUNETRBraTS21Model(BrainSegFounderModel):
         super().__init__(ckpt=ckpt, device=device, merging=merging)
 
 
+def nnunet_v1_folds(keys):
+    """nnU-Net v1's default 5-fold split (nnUNetTrainerV2.do_split): KFold(5, shuffle,
+    random_state=12345) over the sorted case keys. Returns {case: fold that held it out}."""
+    from sklearn.model_selection import KFold
+    keys = np.sort(list(keys))
+    out = {}
+    for fold, (_, val) in enumerate(KFold(n_splits=5, shuffle=True, random_state=12345).split(keys)):
+        out.update({str(k): fold for k in keys[val]})
+    return out
+
+
+class NNUNetV1Model:
+    """Supervised nnU-Net baseline: the released nnU-Net v1 Task001_BrainTumour models.
+
+    3d_fullres, nnUNetTrainerV2__nnUNetPlansv2.1, five folds trained by the nnU-Net
+    authors on the MSD Task01 training cases themselves (Zenodo record 4003545,
+    CC BY-NC 4.0; zip md5 08f648c1...). Each case is segmented by the fold whose
+    validation split held it out, so unlike every other model here the probe sees
+    no training case. The split is nnU-Net's seeded default (nnunet_v1_folds); the
+    release does not list its validation cases, so this assumes the authors kept it.
+
+    Mirrors nnU-Net v1.7.1 (source in ~/.cache/nnunet-v1/src, network code only):
+    the four MSD sequences in MSD order (FLAIR, T1w, T1gd, T2w = plans' modalities),
+    crop to the hole-filled union of non-zero voxels of all channels, z-score each
+    channel inside that mask and zero it outside (nonCT, use_mask_for_norm), no
+    resampling (1 mm, as planned), Generic_UNet as nnUNetTrainerV2.initialize_network
+    builds it, predict_3D with Gaussian-weighted 128^3 sliding windows at step 0.5,
+    fp16 on GPU, argmax; whole tumour = label > 0. Test-time mirroring is off by
+    default (`mirror=False`): it is 8x the cost (~100 h for the probe on a GTX 1650).
+    Raw FLAIR (painted) plus the 8-bit T1w/T1gd/T2w, as for BrainSegFounder.
+    """
+
+    raw = True
+
+    def __init__(self, root=os.path.expanduser(
+            "~/.cache/nnunet-v1/3d_fullres/Task001_BrainTumour/nnUNetTrainerV2__nnUNetPlansv2.1"),
+            src=os.path.expanduser("~/.cache/nnunet-v1/src"), device="cuda", mirror=False,
+            manifest="data/brats3d/manifest.csv"):
+        import pickle
+        import codecs
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        from torch import nn
+        from nnunet.network_architecture.generic_UNet import Generic_UNet
+        from nnunet.network_architecture.initialization import InitWeights_He
+        from nnunet.utilities.nd_softmax import softmax_helper
+
+        ok = {("collections", "OrderedDict"), ("numpy", "dtype"), ("numpy", "ndarray"),
+              ("numpy.core.multiarray", "_reconstruct"), ("numpy.core.multiarray", "scalar")}
+
+        class Safe(pickle.Unpickler):  # plans.pkl holds only these (audited)
+            def find_class(self, mod, name):
+                if (mod, name) not in ok:
+                    raise pickle.UnpicklingError(f"refused {mod}.{name}")
+                return super().find_class(mod.replace("numpy.core", "numpy._core"), name)
+
+        with open(os.path.join(root, "plans.pkl"), "rb") as fh:
+            plans = Safe(fh).load()
+        stage = plans["plans_per_stage"][0]
+        assert list(plans["transpose_forward"]) == [0, 1, 2]
+        assert np.allclose(stage["current_spacing"], 1.0)
+        self.patch = tuple(int(x) for x in stage["patch_size"])
+        net = Generic_UNet(
+            plans["num_modalities"], plans["base_num_features"], plans["num_classes"] + 1,
+            len(stage["pool_op_kernel_sizes"]), 2, 2, nn.Conv3d, nn.InstanceNorm3d,
+            {"eps": 1e-5, "affine": True}, nn.Dropout3d, {"p": 0, "inplace": True},
+            nn.LeakyReLU, {"negative_slope": 1e-2, "inplace": True}, True, False,
+            lambda x: x, InitWeights_He(1e-2), stage["pool_op_kernel_sizes"],
+            stage["conv_kernel_sizes"], False, True, True)
+        net.inference_apply_nonlin = softmax_helper
+        net.do_ds = False
+        self.net = net.to(device).eval()
+
+        safe = [(np._core.multiarray.scalar, "numpy.core.multiarray.scalar"), np.dtype,
+                codecs.encode, np.ndarray,
+                (np._core.multiarray._reconstruct, "numpy.core.multiarray._reconstruct")] + \
+               [type(np.dtype(t)) for t in ("f4", "f8", "i4", "i8")]
+        self.states = []
+        for f in range(5):
+            with torch.serialization.safe_globals(safe):
+                ck = torch.load(os.path.join(root, f"fold_{f}", "model_final_checkpoint.model"),
+                                map_location="cpu", weights_only=True)
+            self.states.append(ck["state_dict"])
+        self.fold_of = nnunet_v1_folds(r["pid"] for r in read_manifest(manifest))
+        self.fold = None
+        self.device, self.mirror = device, mirror
+
+    def prepare(self, case):
+        fold = self.fold_of[case["pid"]]
+        if fold != self.fold:
+            self.net.load_state_dict(self.states[fold], strict=True)
+            self.fold = fold
+        self.others = case["others"]  # T1w, T1gd, T2w (MSD order = nnU-Net's), never painted
+
+    def inputs(self, vol):
+        """(4 x Z x Y x X normalised crop, its slices): nnU-Net v1's crop and nonCT norm."""
+        data = np.stack([vol] + list(self.others)).astype(np.float32)
+        mask = ndimage.binary_fill_holes((data != 0).any(0))
+        idx = np.argwhere(mask)
+        lo, hi = idx.min(0), idx.max(0) + 1
+        sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+        data, mask = data[(slice(None),) + sl], mask[sl]
+        for c in range(len(data)):
+            d = data[c]
+            d[mask] = (d[mask] - d[mask].mean()) / (d[mask].std() + 1e-8)
+            d[~mask] = 0
+        return data, sl
+
+    @torch.no_grad()
+    def __call__(self, vol):
+        data, sl = self.inputs(vol)
+        seg, _ = self.net.predict_3D(
+            data, do_mirroring=self.mirror, mirror_axes=(0, 1, 2), use_sliding_window=True,
+            step_size=0.5, patch_size=self.patch, use_gaussian=True, pad_border_mode="constant",
+            pad_kwargs={"constant_values": 0}, all_in_gpu=False, verbose=False,
+            mixed_precision=self.device == "cuda")
+        out = np.zeros(vol.shape, bool)
+        out[sl] = seg > 0
+        return out
+
+
 MODELS = {"sammed3d": SAMMed3DModel, "nninteractive": NNInteractiveModel,
-          "brainsegfounder": BrainSegFounderModel, "swinunetr": SwinUNETRBraTS21Model}
+          "brainsegfounder": BrainSegFounderModel, "swinunetr": SwinUNETRBraTS21Model,
+          "nnunet": NNUNetV1Model}
 
 
 # --------------------------------------------------------------------- data
@@ -374,7 +496,8 @@ def load_case(row, raw):
     # The crop's own affine: shift the origin to its first (x, y, z) voxel.
     shift = np.eye(4)
     shift[:3, 3] = [bbox[2, 0], bbox[1, 0], bbox[0, 0]]
-    return {"vol": vol, "gt": gt, "affine_crop": affine @ shift, "others": others}
+    return {"vol": vol, "gt": gt, "affine_crop": affine @ shift, "others": others,
+            "pid": row["pid"]}
 
 
 # --------------------------------------------------------------------- probe
