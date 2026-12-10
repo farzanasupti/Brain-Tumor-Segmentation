@@ -274,9 +274,21 @@ def done_keys(path):
 
 
 def select(rows, pick=None, cases=None):
-    """Rows with the given slice pick (max/q25/q75), first `cases` patients in sorted order."""
-    if pick:
-        rows = [r for r in rows if r.get("pick", pick) == pick]
+    """Rows with the given slice pick (max/q25/q75), first `cases` patients in sorted order.
+
+    BraTS manifests carry a `pick` column. Others (LGG) do not: there `max` keeps each
+    patient's slice with the most tumour pixels (the first such slice on a tie), the
+    rule the BraTS `max` pick follows."""
+    if pick and rows and "pick" not in rows[0]:
+        if pick != "max":
+            raise SystemExit(f"--pick {pick} needs a pick column; only max works without one")
+        best = {}
+        for r in rows:
+            if r["pid"] not in best or int(r["tumor_pixels"]) > int(best[r["pid"]]["tumor_pixels"]):
+                best[r["pid"]] = r
+        rows = list(best.values())
+    elif pick:
+        rows = [r for r in rows if r["pick"] == pick]
     if cases:
         keep = sorted({r["pid"] for r in rows})[:cases]
         rows = [r for r in rows if r["pid"] in keep]
