@@ -10,11 +10,20 @@ Prompt and parsing follow Google's anatomy-localisation notebook for MedGemma 2
 Apache-2.0): its box instructions verbatim (box_2d = [y0, x0, y1, x1] normalised
 to 0-1000, a JSON list in ```json brackets), a "Where is the ...?" query that
 asks for reasoning and a "Final Answer:", the image padded to a square and
-converted to RGB, 4-bit NF4 weights, max_new_tokens 2000, thinking off, and
-their extract_boxes() parser. The chest-X-ray-only sentence about "left" is
+converted to RGB, 4-bit NF4 weights, thinking off, and their extract_boxes()
+parser. The chest-X-ray-only sentence about "left" is
 dropped and the query names the tumour on an axial FLAIR slice. Departure:
 greedy decoding (the model's generation_config samples at temperature 1), so
 each condition gets one reproducible answer.
+
+Thinking off does not stop the model from opening a thought channel itself
+("<|channel>thought ... <channel|>"). In the smoke test it did so only for a
+sharp shell (2/2 slices), settled on a box inside it, then re-verified the box
+until the token cap and never wrote a final answer. Such answers are kept as
+they are and flagged (thought = "open"); then the channel is closed for it and
+it gets FORCE_TOKENS more to write its final answer (forced = 1). Analyse with
+and without forced answers: leaving them out would drop boxes exactly where a
+decoy acts, and how often the model loops is itself a readout.
 
 No prompt is derived from the mask: the model must find the tumour itself.
 
@@ -24,6 +33,8 @@ box of the tumour (gt) and of the painted region:
   box_*                  the union of all returned boxes (y0, x0, y1, x1)
   iou_gt, iou_region     box IoU of that union with the gt box / the region box
   area_ratio             its area over the gt box's area
+  thought                none, closed (a thought channel it ended) or open (cut off)
+  forced                 1 if the final answer was forced after an open thought
 A model that follows a shell's edge grows its box (iou_region up, area_ratio
 above 1); one that follows a core's edge shrinks it. As in the mask probe,
 sharp minus feathered isolates the edge from the brightening. For `true` the
@@ -66,7 +77,10 @@ PROMPT = INSTRUCTIONS + QUERY.format(obj=OBJECT)
 FIELDS = ["dataset", "model", "slice_id", "pid", "region", "step", "edge", "k",
           "natural_step", "painted_step", "parse_ok", "n_boxes",
           "box_y0", "box_x0", "box_y1", "box_x1", "iou_gt", "iou_region", "area_ratio",
-          "gt_box_area", "region_box_area", "new_tokens"]
+          "gt_box_area", "region_box_area", "new_tokens", "thought", "forced"]
+
+THOUGHT_OPEN, THOUGHT_CLOSE = "<|channel>", "<channel|>"
+FORCE_TOKENS = 200    # tokens allowed for the final answer after a forced close
 
 
 # ------------------------------------------------------------------ boxes
@@ -152,10 +166,38 @@ def readout(boxes_px, gt, region):
 
 
 # ------------------------------------------------------------------ model
+def thought_state(raw):
+    """none / closed / open: whether the answer opened a thought channel and ended it."""
+    if THOUGHT_OPEN not in raw:
+        return "none"
+    return "closed" if THOUGHT_CLOSE in raw.split(THOUGHT_OPEN, 1)[1] else "open"
+
+
+def extend_inputs(inputs, extra_ids):
+    """Processor inputs with extra text tokens appended (for a forced continuation).
+
+    Every (1, n) tensor follows input_ids: attention_mask grows with ones, the
+    rest (mm_token_type_ids: 0 marks text) with zeros. Image tensors are kept.
+    """
+    import torch
+    ids = inputs["input_ids"]
+    n, m = ids.shape[-1], extra_ids.shape[-1]
+    out = {}
+    for k, v in inputs.items():
+        if k == "input_ids":
+            out[k] = torch.cat([v, extra_ids.to(v)], dim=-1)
+        elif torch.is_tensor(v) and v.dim() == 2 and v.shape == ids.shape:
+            fill = torch.ones if k == "attention_mask" else torch.zeros
+            out[k] = torch.cat([v, fill((1, m), dtype=v.dtype, device=v.device)], dim=-1)
+        else:
+            out[k] = v
+    return out
+
+
 class MedGemma2Model:
     """MedGemma 2 E4B-it, 4-bit NF4, as Google's localisation notebook loads and prompts it."""
 
-    def __init__(self, model_id=MODEL_ID, quantize=True, max_new_tokens=2000):
+    def __init__(self, model_id=MODEL_ID, quantize=True, max_new_tokens=1000):
         import torch
         from transformers import AutoModelForMultimodalLM, AutoProcessor, BitsAndBytesConfig
         kwargs = dict(dtype=torch.bfloat16, device_map="auto")
@@ -179,15 +221,30 @@ class MedGemma2Model:
                                        tokenize=True, return_dict=True,
                                        return_tensors="pt").to(self.model.device)
         n = inputs["input_ids"].shape[-1]
-        with self.torch.inference_mode():
+        torch = self.torch
+        with torch.inference_mode():
             gen = self.model.generate(**inputs, max_new_tokens=self.max_new_tokens,
                                       do_sample=False)[0][n:]
-        raw = p.decode(gen, skip_special_tokens=False)
+            raw = p.decode(gen, skip_special_tokens=False)
+            thought, forced = thought_state(raw), 0
+            if thought == "open":
+                # cut off inside its own thought: close the channel, let it answer
+                close = p.tokenizer("\n" + THOUGHT_CLOSE, add_special_tokens=False,
+                                    return_tensors="pt")["input_ids"].to(gen.device)
+                more = extend_inputs(inputs, torch.cat([gen[None], close], dim=-1))
+                tail = self.model.generate(**more, max_new_tokens=FORCE_TOKENS,
+                                           do_sample=False)[0][more["input_ids"].shape[-1]:]
+                gen = torch.cat([gen, close[0], tail])
+                raw = p.decode(gen, skip_special_tokens=False)
+                forced = 1
         parsed = p.parse_response(raw, prefix=p.decode(inputs["input_ids"][0],
                                                        skip_special_tokens=False))
         text = parsed.get("content") or ""
+        if not text and THOUGHT_CLOSE in raw:
+            text = raw.rsplit(THOUGHT_CLOSE, 1)[1]
         # kept for the .jsonl log: an empty content can hide a thinking block or a loop
-        self.last = {"raw": raw, "thinking": parsed.get("thinking")}
+        self.last = {"raw": raw, "thinking": parsed.get("thinking"),
+                     "thought": thought, "forced": forced}
         boxes = [to_pixels(b["box_2d"], rgb.shape[0], top, left) for b in extract_boxes(text)]
         return boxes, text, int(gen.shape[-1])
 
@@ -246,7 +303,9 @@ def probe(model, rows, *, dataset, name, conds, writer, fh, log, done=frozenset(
                    "natural_step": nat,
                    "painted_step": "" if rname == "none" else natural_step(img, reg),
                    "new_tokens": ntok}
-            rec.update(readout(boxes, gt, reg))
+            last = getattr(model, "last", {})
+            rec.update(readout(boxes, gt, reg), thought=last.get("thought", ""),
+                       forced=last.get("forced", ""))
             writer.writerow(rec)
             log.write(json.dumps({"slice_id": row["slice_id"], "region": rname, "step": s,
                                   "edge": edge, "answer": text,
@@ -266,7 +325,8 @@ def main(argv=None):
     ap.add_argument("--steps", type=float, nargs="+", default=list(STEPS))
     ap.add_argument("--regions", nargs="+", default=list(REGIONS), choices=list(REGIONS))
     ap.add_argument("--no-quantize", action="store_true", help="bf16 weights (16 GB)")
-    ap.add_argument("--max-new-tokens", type=int, default=2000)
+    ap.add_argument("--max-new-tokens", type=int, default=1000,
+                    help="cap before a cut-off thought is closed and the answer forced")
     ap.add_argument("--resume", action="store_true")
     args = ap.parse_args(argv)
 

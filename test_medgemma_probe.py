@@ -76,6 +76,28 @@ def conditions_ask_clean_once_then_every_region_step_and_edge():
                                                    ("shell", 1.5, "sharp"), ("shell", 1.5, "feather")]
 
 
+@test
+def thought_state_tells_no_thought_an_ended_one_and_a_cut_off_one():
+    assert mp.thought_state("Reasoning.\nFinal Answer: [1, 2, 3, 4]") == "none"
+    assert mp.thought_state("<|channel>thought\nhmm<channel|>Final Answer: x") == "closed"
+    # the real smoke-test failure: re-verifying until the cap, never closing
+    assert mp.thought_state("<|channel>thought\nLet's re-verify the coordinates.\ny0 = ") == "open"
+
+
+@test
+def forced_continuation_extends_every_token_aligned_input():
+    import torch
+    inputs = {"input_ids": torch.tensor([[5, 6, 7]]),
+              "attention_mask": torch.tensor([[1, 1, 1]]),
+              "mm_token_type_ids": torch.tensor([[0, 1, 0]]),
+              "pixel_values": torch.zeros(1, 3, 4, 4)}
+    out = mp.extend_inputs(inputs, torch.tensor([[8, 9]]))
+    assert out["input_ids"].tolist() == [[5, 6, 7, 8, 9]]
+    assert out["attention_mask"].tolist() == [[1, 1, 1, 1, 1]]
+    assert out["mm_token_type_ids"].tolist() == [[0, 1, 0, 0, 0]]
+    assert out["pixel_values"] is inputs["pixel_values"]
+
+
 class FakeModel:
     """Answers with the tight box of the brightest pixels, like an edge follower."""
 
