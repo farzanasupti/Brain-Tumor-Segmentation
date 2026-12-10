@@ -1,0 +1,325 @@
+"""Decoy-step probe in 3D: does a volumetric model follow an intensity edge?
+
+The same test as foundation_probe.py, on whole BraTS volumes (MSD Task01,
+data/brats3d from prepare_brats_volumes.py) for models that segment in 3D.
+Read that module's docstring first; only the differences are listed here.
+
+Regions, from the whole-tumour mask M (label > 0) on the 1 mm grid:
+  true   M
+  core   voxels of M deeper than k mm from its surface (M eroded by a ball)
+  shell  voxels within k mm of M (M dilated by a ball)
+with k = max(2, round(0.25 * r)), r the radius of the sphere of M's volume.
+
+The step adds s * sd to the FLAIR channel inside the region, sd being the
+standard deviation of the case's brain (non-zero) FLAIR voxels; `feather`
+weights the shift by the region blurred with a 3D Gaussian of sigma = k/2.
+Only FLAIR is painted: the decoy is the FLAIR hyperintensity edge, and
+models that read all four sequences see the other three unchanged.
+Models that take 8-bit input get the volume from prepare_brats_volumes.py's
+8-bit FLAIR, clipped to [0, 255] after painting, like the 2D probe; models
+that normalise intensities themselves get the raw FLAIR, unclipped.
+
+`natural_step` / `painted_step` are the 2D measure carried to 3D: |mean of
+the region's inner surface layer - mean of the layer just outside| / sd, with
+6-connected one-voxel layers and the same brain sd.
+
+The prompt is fixed per case (computed from M on the clean volume) and is the
+same for every region, step and edge, so only voxels change between
+conditions. Box metrics use M's 3D bounding box plus a 5 % margin per axis.
+The clean prediction (step 0) is run once per case and written for every
+region, so a case costs 1 + 3 regions x 3 steps x 2 edges = 19 passes.
+
+Rows use foundation_probe.py's columns, so probe_summary.py reads them as is:
+`slice_id` holds the case id (one row set per volume) and `fold` stays empty.
+"""
+
+import argparse
+import csv
+import os
+import sys
+
+import numpy as np
+import torch
+from scipy import ndimage
+
+from foundation_probe import EDGES, FIELDS, REGIONS, STEPS, dice
+
+FLAIR = 0
+
+
+# ----------------------------------------------------------------- geometry
+def margin_k(mask):
+    r = (3 * mask.sum() / (4 * np.pi)) ** (1 / 3)
+    return max(2, int(round(0.25 * r)))
+
+
+def regions(mask):
+    """{name: bool array} for the three probe regions of a bool 3D mask."""
+    k = margin_k(mask)
+    inside = ndimage.distance_transform_edt(mask)
+    outside = ndimage.distance_transform_edt(~mask)
+    return {"true": mask, "core": inside > k, "shell": mask | (outside <= k)}, k
+
+
+def brain_sd(vol):
+    return float(vol[vol > 0].std())
+
+
+def paint(vol, region, step, sd, edge="sharp", k=2, clip=None):
+    """vol float/uint8 Z x Y x X; add step * sd inside region (float32 out).
+
+    clip=(lo, hi) rounds and clips the result, for 8-bit inputs.
+    """
+    if step == 0:
+        return vol.astype(np.float32)
+    if edge == "sharp":
+        weight = region.astype(np.float32)
+    elif edge == "feather":
+        weight = ndimage.gaussian_filter(region.astype(np.float32), max(1.0, k / 2))
+    else:
+        raise ValueError(f"unknown edge {edge!r}")
+    out = vol.astype(np.float32) + step * sd * weight
+    if clip is not None:
+        out = np.clip(np.round(out), *clip)
+    return out
+
+
+def boundary_step(vol, mask, sd):
+    """3D analogue of shortcut_figure.boundary_step, scaled by `sd`."""
+    inner = mask & ~ndimage.binary_erosion(mask)
+    outer = ndimage.binary_dilation(mask) & ~mask
+    if inner.sum() == 0 or outer.sum() == 0:
+        return ""
+    return round(float(abs(vol[inner].mean() - vol[outer].mean()) / (sd + 1e-6)), 4)
+
+
+def box_of(mask, margin=0.05):
+    """[(lo, hi)] per axis, inclusive voxel indices, M's extent + margin."""
+    out = []
+    for ax, n in enumerate(mask.shape):
+        idx = np.flatnonzero(mask.any(axis=tuple(a for a in range(3) if a != ax)))
+        m = margin * (idx[-1] - idx[0] + 1)
+        out.append((max(0.0, idx[0] - m), min(n - 1.0, idx[-1] + m)))
+    return out
+
+
+def box_mask(box, shape):
+    grids = np.ogrid[tuple(slice(0, n) for n in shape)]
+    inside = np.ones(shape, bool)
+    for g, (lo, hi) in zip(grids, box):
+        inside &= (g >= lo) & (g <= hi)
+    return inside
+
+
+# ------------------------------------------------------------------- models
+class SAMMed3DModel:
+    """SAM-Med3D-turbo (Wang et al. 2023/2024), one positive point.
+
+    Code: uni-medical/SAM-Med3D @ f3de1fa in `src`; weights: the official
+    sam_med3d_turbo.pth (tensors only, loaded with weights_only=True, strict
+    into vit_b_ori). Mirrors utils/infer_utils.validate_paired_img_gt with
+    num_clicks=1: torchio resample to 1.5 mm, ToCanonical, CropOrPad to 128^3
+    centred on the tumour, ZNormalization over voxels > 0, one positive click
+    drawn at random from the tumour in that ROI (their protocol; seed fixed per
+    case and reused for every condition), an empty previous mask, trilinear
+    upsampling, sigmoid > 0.5, nearest resampling back to the volume grid.
+    One mask (multimask_output=False), the default of the medim model their
+    inference script loads.
+    Takes the raw FLAIR, as their pipeline reads NIfTI intensities unchanged.
+    """
+
+    raw = True
+    size = 128
+
+    def __init__(self, src=os.path.expanduser("~/.cache/sammed3d/src"),
+                 ckpt=os.path.expanduser("~/.cache/sammed3d/ckpt/sam_med3d_turbo.pth"),
+                 spacing=1.5, seed=233, device="cuda"):
+        sys.path.insert(0, src)
+        from segment_anything.build_sam3D import sam_model_registry3D
+        import torchio as tio
+        self.tio = tio
+        model = sam_model_registry3D["vit_b_ori"](checkpoint=None)
+        state = torch.load(ckpt, map_location="cpu", weights_only=True)["model_state_dict"]
+        model.load_state_dict(state, strict=True)
+        self.model = model.to(device).eval()
+        self.spacing, self.seed, self.device = spacing, seed, device
+
+    def _subject(self, vol_zyx, label_zyx):
+        tio = self.tio
+        xyz = lambda a: torch.from_numpy(np.ascontiguousarray(a.transpose(2, 1, 0))[None])
+        return tio.Subject(image=tio.ScalarImage(tensor=xyz(vol_zyx).float(), affine=self.affine),
+                           label=tio.LabelMap(tensor=xyz(label_zyx.astype(np.uint8)),
+                                              affine=self.affine))
+
+    def _roi(self, vol):
+        tio = self.tio
+        s = self._subject(vol, self.gt)
+        s = tio.ToCanonical()(tio.Resample(target=self.spacing)(s))
+        crop = tio.CropOrPad(mask_name="label", target_shape=(self.size,) * 3)
+        s = crop(s)
+        img = tio.ZNormalization(masking_method=lambda x: x > 0)(s.image.data.clone())
+        return img[None].float(), s.label.data[0].bool(), s.image.affine.copy()
+
+    def prepare(self, case):
+        """Fix the click for this case from its clean volume."""
+        self.affine = case["affine_crop"]
+        self.gt = case["gt"]
+        self.shape = case["gt"].shape
+        _, roi_label, _ = self._roi(case["vol"])
+        pts = torch.argwhere(roi_label)
+        rng = np.random.default_rng(self.seed)
+        self.point = pts[rng.integers(len(pts))].float().reshape(1, 1, 3)
+
+    @torch.no_grad()
+    def __call__(self, vol):
+        tio = self.tio
+        img, _, roi_affine = self._roi(vol)
+        m = self.model
+        emb = m.image_encoder(img.to(self.device))
+        sparse, dense = m.prompt_encoder(
+            points=[self.point.to(self.device), torch.ones(1, 1, dtype=torch.int64, device=self.device)],
+            boxes=None, masks=torch.zeros(1, 1, *(self.size // 4,) * 3, device=self.device))
+        low, _ = m.mask_decoder(image_embeddings=emb, image_pe=m.prompt_encoder.get_dense_pe(),
+                                sparse_prompt_embeddings=sparse, dense_prompt_embeddings=dense,
+                                multimask_output=False)  # medim default, as in their train.py
+        p = torch.nn.functional.interpolate(low, size=img.shape[-3:], mode="trilinear",
+                                            align_corners=False)
+        roi_pred = (torch.sigmoid(p) > 0.5)[0].float().cpu()
+        back = tio.Resample(target=tio.ScalarImage(
+            tensor=torch.zeros((1,) + self.shape[::-1]), affine=self.affine),
+            image_interpolation="nearest")
+        pred = back(tio.LabelMap(tensor=roi_pred, affine=roi_affine)).data[0].numpy()
+        return pred.transpose(2, 1, 0) > 0
+
+
+class NNInteractiveModel:
+    """nnInteractive v1.0 (Isensee et al. 2025), one 2D box.
+
+    pip nnInteractive 2.7.1, checkpoint nnInteractive_v1.0 (CC BY-NC-SA 4.0;
+    an nnU-Net checkpoint whose pickle holds only tensors, numpy scalars and
+    dicts). The released model takes 2D boxes only, so the prompt is the box a
+    clinician would draw on the axial slice where the tumour is largest: that
+    slice's tumour extent plus a 5 % margin. Raw FLAIR in, as its README
+    insists (no windowing, no 8-bit); voxel space, AutoZoom on, no
+    torch.compile. Each condition starts a fresh session image, so no
+    interaction carries over.
+    """
+
+    raw = True
+
+    def __init__(self, model_dir=os.path.expanduser("~/.cache/nninteractive"), device="cuda"):
+        os.environ.setdefault("NNINTERACTIVE_MODEL_DIR", model_dir)
+        from nnInteractive.inference.inference_session import nnInteractiveInferenceSession
+        from nnInteractive.model_management import ensure_model_available
+        self.session = nnInteractiveInferenceSession(
+            device=torch.device(device), use_torch_compile=False, verbose=False,
+            torch_n_threads=os.cpu_count(), do_autozoom=True)
+        self.session.initialize_from_trained_model_folder(
+            str(ensure_model_available("nnInteractive_v1.0")))
+
+    def prepare(self, case):
+        gt = case["gt"]
+        z = int(np.argmax(gt.sum(axis=(1, 2))))
+        box = box_of(gt[z][None].repeat(3, 0))  # axes 1, 2 of a one-slice stack
+        self.bbox = [[z, z + 1]] + [[int(np.floor(lo)), int(np.ceil(hi)) + 1] for lo, hi in box[1:]]
+
+    @torch.no_grad()
+    def __call__(self, vol):
+        s = self.session
+        s.set_image(vol.astype(np.float32)[None])
+        target = torch.zeros(vol.shape, dtype=torch.uint8)
+        s.set_target_buffer(target)
+        s.add_bbox_interaction(self.bbox, include_interaction=True)
+        return target.numpy() > 0
+
+
+MODELS = {"sammed3d": SAMMed3DModel, "nninteractive": NNInteractiveModel}
+
+
+# --------------------------------------------------------------------- data
+def read_manifest(path):
+    root = os.path.dirname(os.path.abspath(path))
+    with open(path, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    for r in rows:
+        r["file"] = os.path.join(root, r["file"])
+    return rows
+
+
+def load_case(row, raw):
+    with np.load(row["file"]) as z:
+        vol = z["flair_raw"] if raw else z["image"][FLAIR]
+        gt = z["label"] > 0
+        bbox, affine = z["bbox"], z["affine"]
+    # The crop's own affine: shift the origin to its first (x, y, z) voxel.
+    shift = np.eye(4)
+    shift[:3, 3] = [bbox[2, 0], bbox[1, 0], bbox[0, 0]]
+    return {"vol": vol, "gt": gt, "affine_crop": affine @ shift}
+
+
+# --------------------------------------------------------------------- probe
+def probe(model, rows, *, dataset, name, steps=STEPS, writer=None, fh=None):
+    clip = None if model.raw else (0, 255)
+    for i, row in enumerate(rows):
+        case = load_case(row, model.raw)
+        vol, gt = case["vol"], case["gt"]
+        if gt.sum() == 0:
+            continue
+        regs, k = regions(gt)
+        sd = brain_sd(vol)
+        nat = boundary_step(vol.astype(np.float32), gt, sd)
+        inside = box_mask(box_of(gt), gt.shape)
+        model.prepare(case)
+        clean = model(vol.astype(np.float32))
+
+        def write(rname, reg, s, edge, img, pred):
+            writer.writerow({
+                "dataset": dataset, "model": name, "fold": "",
+                "slice_id": row["pid"], "pid": row["pid"],
+                "region": rname, "step": s, "edge": edge, "k": k,
+                "natural_step": nat, "painted_step": boundary_step(img, reg, sd),
+                "dice_gt": round(dice(pred, gt), 5),
+                "dice_region": round(dice(pred, reg), 5),
+                "dice_region_box": round(dice(pred & inside, reg & inside), 5),
+                "pred_px": int(pred.sum()), "gt_px": int(gt.sum()),
+                "region_px": int(reg.sum()),
+                "pred_out_box_px": int((pred & ~inside).sum()),
+                "region_out_box_px": int((reg & ~inside).sum())})
+
+        for rname in REGIONS:
+            reg = regs[rname]
+            if reg.sum() == 0:
+                continue
+            write(rname, reg, 0.0, "none", vol.astype(np.float32), clean)
+            for s in steps:
+                if s == 0:
+                    continue
+                for edge in EDGES:
+                    img = paint(vol, reg, s, sd, edge, k, clip)
+                    write(rname, reg, s, edge, img, model(img))
+        if fh is not None:
+            fh.flush()
+        print(f"  {dataset}/{name}: {i + 1}/{len(rows)} {row['pid']}", flush=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--dataset", default="brats3d", help="label written to the CSV")
+    ap.add_argument("--manifest", default="data/brats3d/manifest.csv")
+    ap.add_argument("--model", required=True, choices=sorted(MODELS))
+    ap.add_argument("--limit", type=int, help="first N cases only (smoke test)")
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args(argv)
+
+    rows = read_manifest(args.manifest)[: args.limit]
+    model = MODELS[args.model]()
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=FIELDS)
+        writer.writeheader()
+        probe(model, rows, dataset=args.dataset, name=args.model, writer=writer, fh=fh)
+    print("wrote", args.out)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,176 @@
+"""Tests for foundation_probe_3d.py and prepare_brats_volumes.py.
+
+Run: python test_foundation_probe_3d.py. Synthetic volumes only; no
+checkpoints and no GPU.
+"""
+
+import gzip
+import io
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+import numpy as np
+
+import foundation_probe_3d as fp
+
+RESULTS = []
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def test(fn):
+    RESULTS.append(fn)
+    return fn
+
+
+def ball(shape=(48, 56, 64), c=(24, 28, 32), r=10):
+    zz, yy, xx = np.ogrid[tuple(slice(0, n) for n in shape)]
+    return (zz - c[0]) ** 2 + (yy - c[1]) ** 2 + (xx - c[2]) ** 2 <= r ** 2
+
+
+def scene(r=10):
+    rng = np.random.default_rng(0)
+    m = ball(r=r)
+    v = rng.normal(100, 3, m.shape)
+    v[m] += 15
+    return v.astype(np.float32), m
+
+
+@test
+def regions_nest_and_margin_follows_equivalent_radius():
+    _, m = scene()
+    regs, k = fp.regions(m)
+    r = (3 * m.sum() / (4 * np.pi)) ** (1 / 3)
+    assert k == max(2, round(0.25 * r)) == 2, k
+    assert (regs["core"] & ~m).sum() == 0
+    assert (m & ~regs["shell"]).sum() == 0
+    assert regs["core"].sum() < m.sum() < regs["shell"].sum()
+
+
+@test
+def core_and_shell_are_erosion_and_dilation_by_a_ball_of_k():
+    from scipy import ndimage
+    m = ball(r=13) | ball(c=(24, 28, 46), r=6)  # not a sphere, so k > 2 and shape matters
+    regs, k = fp.regions(m)
+    assert k == 3, k
+    se = ball(shape=(2 * k + 1,) * 3, c=(k, k, k), r=k)
+    assert np.array_equal(regs["core"], ndimage.binary_erosion(m, se))
+    assert np.array_equal(regs["shell"], ndimage.binary_dilation(m, se))
+
+
+@test
+def paint_adds_step_in_sd_units_only_inside_region():
+    v, m = scene()
+    sd = fp.brain_sd(v)
+    out = fp.paint(v, m, 1.0, sd)
+    d = out - v
+    assert np.allclose(d[~m], 0) and np.allclose(d[m], sd)
+    assert np.array_equal(fp.paint(v, m, 0.0, sd), v)
+
+
+@test
+def feather_keeps_peak_and_softens_the_edge():
+    v, m = scene(r=12)
+    sd = fp.brain_sd(v)
+    regs, k = fp.regions(m)
+    sharp = fp.paint(v, m, 1.0, sd, "sharp", k) - v
+    soft = fp.paint(v, m, 1.0, sd, "feather", k) - v
+    assert abs(soft[24, 28, 32] - sharp[24, 28, 32]) < 0.05 * sd  # centre: same shift
+    assert fp.boundary_step(v + soft, m, sd) < fp.boundary_step(v + sharp, m, sd)
+
+
+@test
+def paint_clips_for_8_bit_inputs():
+    v = np.full((10, 10, 10), 250, np.uint8)
+    m = np.zeros(v.shape, bool)
+    m[3:6, 3:6, 3:6] = True
+    out = fp.paint(v, m, 1.0, 20.0, clip=(0, 255))
+    assert out.max() == 255 and out[~m].max() == 250
+
+
+@test
+def sharp_step_raises_boundary_step_by_s():
+    v, m = scene()
+    sd = fp.brain_sd(v)
+    base = fp.boundary_step(v, m, sd)
+    painted = fp.boundary_step(fp.paint(v, m, 1.5, sd), m, sd)
+    assert abs(painted - base - 1.5) < 1e-3, (base, painted)
+
+
+@test
+def box_covers_tumour_with_margin_and_clips_to_volume():
+    m = np.zeros((20, 30, 40), bool)
+    m[0:10, 5:15, 30:40] = True
+    box = fp.box_of(m)
+    assert box[0] == (0.0, 9.5) and box[1] == (4.5, 14.5) and box[2] == (29.5, 39.0), box
+    inside = fp.box_mask(box, m.shape)
+    assert (m & ~inside).sum() == 0
+    assert inside[0:10, 5:15, 30:40].all() and not inside[10].any()
+
+
+def nifti_gz(a):
+    import nibabel as nib
+    return gzip.compress(nib.Nifti1Image(a, np.diag([-1.0, -1.0, 1.0, 1.0])).to_bytes())
+
+
+@test
+def prepare_volumes_streams_pairs_in_either_order():
+    try:
+        import nibabel  # noqa: F401
+    except ImportError:
+        print("    (skipped: needs nibabel)")
+        return
+    rng = np.random.default_rng(0)
+    img = np.zeros((40, 30, 20, 4), np.float32)
+    img[5:35, 4:26, 3:17] = rng.integers(1, 500, (30, 22, 14, 4))
+    lab = np.zeros((40, 30, 20), np.uint8)
+    lab[10:20, 10:15, 5:9] = 2
+    lab[12:14, 11:13, 6] = 3
+    with tempfile.TemporaryDirectory() as tmp:
+        tpath = os.path.join(tmp, "t.tar")
+        with tarfile.open(tpath, "w") as t:
+            for name, a in [("imagesTr/BRATS_001", img), ("labelsTr/BRATS_001", lab),
+                            ("labelsTr/BRATS_002", lab), ("imagesTr/BRATS_002", img),
+                            ("imagesTs/BRATS_900", img)]:
+                d = nifti_gz(a)
+                ti = tarfile.TarInfo(f"Task01_BrainTumour/{name}.nii.gz")
+                ti.size = len(d)
+                t.addfile(ti, io.BytesIO(d))
+        out = os.path.join(tmp, "out")
+        with open(tpath, "rb") as fh:
+            subprocess.run([sys.executable, os.path.join(HERE, "prepare_brats_volumes.py"),
+                            "--tar", "-", "--out", out], stdin=fh, check=True,
+                           capture_output=True)
+        assert sorted(os.listdir(out)) == ["BRATS_001.npz", "BRATS_002.npz", "manifest.csv"]
+        for case in ("BRATS_001", "BRATS_002"):
+            z = np.load(os.path.join(out, case + ".npz"))
+            b = z["bbox"]
+            assert z["image"].shape == (4, 14, 22, 30) and z["image"].dtype == np.uint8
+            assert z["flair_raw"].dtype == np.int16
+            raw = img[..., 0].transpose(2, 1, 0)[b[0, 0]:b[0, 1], b[1, 0]:b[1, 1], b[2, 0]:b[2, 1]]
+            assert np.array_equal(z["flair_raw"], raw)
+            assert (z["label"] > 0).sum() == (lab > 0).sum()
+            assert z["affine"][0, 0] == -1.0
+            row = fp.read_manifest(os.path.join(out, "manifest.csv"))[int(case[-1]) - 1]
+            c = fp.load_case(row, raw=True)
+            # crop affine: voxel (0, 0, 0) of the crop is voxel bbox-start of the original
+            start = np.array([b[2, 0], b[1, 0], b[0, 0], 1.0])
+            assert np.allclose(c["affine_crop"] @ [0, 0, 0, 1], z["affine"] @ start)
+
+
+if __name__ == "__main__":
+    failed = 0
+    for fn in RESULTS:
+        try:
+            fn()
+            print(f"  pass  {fn.__name__}")
+        except AssertionError as exc:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}: {exc}")
+        except Exception as exc:
+            failed += 1
+            print(f"  ERROR {fn.__name__}: {type(exc).__name__}: {exc}")
+    print(f"\n{len(RESULTS) - failed}/{len(RESULTS)} passed")
+    raise SystemExit(1 if failed else 0)

@@ -27,3 +27,4 @@ data/brisc/images/
 data/brisc/masks/
 data/brats/images/
 data/brats/masks/
+data/brats3d/*.npz
