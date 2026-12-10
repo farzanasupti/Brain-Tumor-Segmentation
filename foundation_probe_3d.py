@@ -258,7 +258,8 @@ class BrainSegFounderModel:
     No prompt: a SwinUNETR (feature size 48) fine-tuned on BraTS 2021 after
     UK Biobank + BraTS self-supervised pretraining. Weights:
     model_weights_BRATS-finetune.pt from huggingface.co/smilelab/BrainSegFounder
-    (UK Biobank MTA terms), loaded with weights_only=True and strict.
+    (UK Biobank MTA terms; sha256 6fd4ec5d...; epoch 249, best_acc 0.903),
+    loaded with weights_only=True and strict.
     Mirrors downstream/BraTS/finetuning/test.py in lab-smile/BrainSegFounder:
     four channels in their brats21_folds.json order (FLAIR, T1ce, T1, T2),
     NormalizeIntensity(nonzero=True, channel_wise=True), sliding windows of
@@ -293,7 +294,13 @@ class BrainSegFounderModel:
                           drop_rate=0.0, attn_drop_rate=0.0, dropout_path_rate=0.0,
                           downsample=down)
         if ckpt is not None:
-            state = torch.load(ckpt, map_location="cpu", weights_only=True)
+            # A training checkpoint {epoch, best_acc, state_dict}: tensors plus numpy
+            # scalars, so weights_only needs those (and only those) allowed.
+            import codecs
+            safe = [(np._core.multiarray.scalar, "numpy.core.multiarray.scalar"), np.dtype,
+                    codecs.encode] + [type(np.dtype(t)) for t in ("f4", "f8", "i4", "i8")]
+            with torch.serialization.safe_globals(safe):
+                state = torch.load(ckpt, map_location="cpu", weights_only=True)
             state = state.get("state_dict", state)
             model.load_state_dict(state, strict=True)
         self.model = model.to(device).eval()
