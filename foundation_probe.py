@@ -169,6 +169,137 @@ class MedSAM2Model:
         return masks[0] > 0
 
 
+class MedSAMModel:
+    """MedSAM (Ma et al. 2024, ViT-B) prompted with one box.
+
+    Weights: the authors' Hugging Face port (wanglab/medsam-vit-base). The
+    preprocessing follows MedSAM_Inference.py rather than SamProcessor: resize
+    to 1024 x 1024, min-max to [0, 1], no ImageNet normalisation; the 256 x 256
+    low-res logits go through a sigmoid, are resized to the image and cut at 0.5.
+    """
+
+    needs_box = True
+
+    def __init__(self, repo="wanglab/medsam-vit-base", device="cuda"):
+        from transformers import SamModel
+        self.model = SamModel.from_pretrained(repo).to(device).eval()
+        self.device = device
+
+    @torch.no_grad()
+    def __call__(self, gray, box):
+        h, w = gray.shape
+        x = cv2.resize(gray, (1024, 1024), interpolation=cv2.INTER_CUBIC).astype(np.float32)
+        x = (x - x.min()) / max(x.max() - x.min(), 1e-8)
+        x = torch.from_numpy(np.repeat(x[None], 3, axis=0)[None]).to(self.device)
+        b = box * np.array([1024 / w, 1024 / h, 1024 / w, 1024 / h], np.float32)
+        b = torch.from_numpy(b[None, None]).to(self.device)
+        out = self.model(pixel_values=x, input_boxes=b, multimask_output=False)
+        p = torch.sigmoid(out.pred_masks[0, 0])[None]
+        p = torch.nn.functional.interpolate(p, size=(h, w), mode="bilinear", align_corners=False)
+        return (p[0, 0] > 0.5).cpu().numpy()
+
+
+class SAMMed2DModel:
+    """SAM-Med2D (Cheng et al. 2023, ViT-B + adapters, 256 px) prompted with one box.
+
+    Code: OpenGVLab/SAM-Med2D at `src`; weights: the official sam-med2d_b.pth.
+    Mirrors SammedPredictor without albumentations: normalise the 0-255 RGB
+    image with SAM's pixel mean/std, resize to 256 nearest, three masks with
+    the best predicted IoU kept (their test.py default), bilinear back to the
+    image, sigmoid > 0.5. The checkpoint (a full training pickle: tensors, an
+    Adam state, dicts; nothing else) is loaded strictly.
+    """
+
+    needs_box = True
+    size = 256
+
+    def __init__(self, src=os.path.expanduser("~/.cache/sammed2d/src"),
+                 ckpt=os.path.expanduser("~/.cache/sammed2d/ckpt/sam-med2d_b.pth"),
+                 device="cuda"):
+        sys.path.insert(0, src)
+        from argparse import Namespace
+        from segment_anything import sam_model_registry
+        sam = sam_model_registry["vit_b"](Namespace(image_size=self.size, encoder_adapter=True,
+                                                    sam_checkpoint=None))
+        state = torch.load(ckpt, map_location="cpu", weights_only=False)["model"]
+        sam.load_state_dict(state, strict=True)
+        self.model = sam.to(device).eval()
+        self.mean = np.array([123.675, 116.28, 103.53], np.float32)
+        self.std = np.array([58.395, 57.12, 57.375], np.float32)
+        self.device = device
+
+    @torch.no_grad()
+    def __call__(self, gray, box):
+        h, w = gray.shape
+        x = (np.repeat(gray[..., None], 3, axis=2).astype(np.float32) - self.mean) / self.std
+        x = cv2.resize(x, (self.size, self.size), interpolation=cv2.INTER_NEAREST)
+        x = torch.from_numpy(x.transpose(2, 0, 1)[None].copy()).to(self.device)
+        b = box * np.array([self.size / w, self.size / h, self.size / w, self.size / h], np.float32)
+        m = self.model
+        feats = m.image_encoder(x)
+        sparse, dense = m.prompt_encoder(points=None, masks=None,
+                                         boxes=torch.from_numpy(b[None]).to(self.device))
+        low, iou = m.mask_decoder(image_embeddings=feats, image_pe=m.prompt_encoder.get_dense_pe(),
+                                  sparse_prompt_embeddings=sparse, dense_prompt_embeddings=dense,
+                                  multimask_output=True)
+        low = low[:, iou.argmax(dim=1)]
+        p = torch.nn.functional.interpolate(low, size=(self.size, self.size), mode="bilinear",
+                                            align_corners=False)
+        p = torch.nn.functional.interpolate(p, size=(h, w), mode="bilinear", align_corners=False)
+        return (torch.sigmoid(p[0, 0]) > 0.5).cpu().numpy()
+
+
+class UniverSegModel:
+    """UniverSeg (Butoi et al. 2023): in-context segmentation, no prompt.
+
+    Each query is segmented from a support set of `n` labelled slices drawn
+    (seed fixed) from the other half of the patients: patients are split in two
+    by their sorted order, so support and query never share a patient and every
+    slice is probed. Support slices are clean (unpainted) and tumour-positive.
+    Inputs are 128 x 128 in [0, 1], as the model was trained.
+    """
+
+    needs_box = False
+    size = 128
+
+    def __init__(self, rows, n=64, seed=0, device="cuda"):
+        from universeg import universeg
+        self.model = universeg(pretrained=True).to(device).eval()
+        self.device = device
+        pids = sorted({r["pid"] for r in rows})
+        self.half = {p: i % 2 for i, p in enumerate(pids)}
+        rng = np.random.default_rng(seed)
+        self.support = {}
+        for h in (0, 1):
+            pool = [r for r in rows if self.half[r["pid"]] != h and int(r["tumor_pixels"]) > 0]
+            pick = rng.choice(len(pool), size=min(n, len(pool)), replace=False)
+            imgs, labs = [], []
+            for j in sorted(pick):
+                g, m = load(pool[j])
+                imgs.append(self._prep(g))
+                labs.append(cv2.resize(m.astype(np.uint8), (self.size, self.size),
+                                       interpolation=cv2.INTER_NEAREST).astype(np.float32))
+            to = lambda a: torch.from_numpy(np.stack(a)[None, :, None]).to(device)
+            self.support[h] = (to(imgs), to(labs))
+        self.current = None
+
+    def _prep(self, gray):
+        return cv2.resize(gray, (self.size, self.size),
+                          interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+
+    def for_row(self, row):
+        self.current = self.half[row["pid"]]
+
+    @torch.no_grad()
+    def __call__(self, gray, box=None):
+        h, w = gray.shape
+        q = torch.from_numpy(self._prep(gray)[None, None]).to(self.device)
+        s_img, s_lab = self.support[self.current]
+        p = torch.sigmoid(self.model(q, s_img, s_lab))
+        p = torch.nn.functional.interpolate(p, size=(h, w), mode="bilinear", align_corners=False)
+        return (p[0, 0] > 0.5).cpu().numpy()
+
+
 # --------------------------------------------------------------------- data
 def read_manifest(path, ids=None):
     root = os.path.dirname(os.path.abspath(path))
@@ -203,6 +334,8 @@ def probe(model, rows, *, dataset, name, fold="", steps=STEPS, writer=None,
         box = box_of(gt)
         inside = box_mask(box, gt.shape)
         prompt = box if needs_box else None
+        if hasattr(model, "for_row"):
+            model.for_row(row)
         for rname in REGIONS:
             reg = regs[rname]
             if reg.sum() == 0:
@@ -232,7 +365,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dataset", required=True, help="label written to the CSV")
     ap.add_argument("--manifest", required=True)
-    ap.add_argument("--model", required=True, choices=["unet", "medsam2"])
+    ap.add_argument("--model", required=True, choices=["unet", "medsam2", "medsam", "sammed2d", "universeg"])
     ap.add_argument("--runs", help="U-Net run dir, e.g. runs/lgg")
     ap.add_argument("--arms", nargs="+", default=["standard", "region", "region-bounded"])
     ap.add_argument("--folds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
@@ -247,10 +380,18 @@ def main(argv=None):
     with open(args.out, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
-        if args.model == "medsam2":
-            rows = read_manifest(args.manifest)[: args.limit]
-            probe(MedSAM2Model(args.medsam2_ckpt), rows, dataset=args.dataset,
-                  name="medsam2", writer=writer, needs_box=True)
+        if args.model != "unet":
+            rows = read_manifest(args.manifest)
+            if args.model == "medsam2":
+                model = MedSAM2Model(args.medsam2_ckpt)
+            elif args.model == "medsam":
+                model = MedSAMModel()
+            elif args.model == "sammed2d":
+                model = SAMMed2DModel()
+            else:  # support drawn from all rows, before --limit
+                model = UniverSegModel(rows)
+            probe(model, rows[: args.limit], dataset=args.dataset, name=args.model,
+                  writer=writer, needs_box=model.needs_box)
         else:
             for arm in args.arms:
                 for f in args.folds:
