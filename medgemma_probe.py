@@ -186,6 +186,8 @@ class MedGemma2Model:
         parsed = p.parse_response(raw, prefix=p.decode(inputs["input_ids"][0],
                                                        skip_special_tokens=False))
         text = parsed.get("content") or ""
+        # kept for the .jsonl log: an empty content can hide a thinking block or a loop
+        self.last = {"raw": raw, "thinking": parsed.get("thinking")}
         boxes = [to_pixels(b["box_2d"], rgb.shape[0], top, left) for b in extract_boxes(text)]
         return boxes, text, int(gen.shape[-1])
 
@@ -247,7 +249,8 @@ def probe(model, rows, *, dataset, name, conds, writer, fh, log, done=frozenset(
             rec.update(readout(boxes, gt, reg))
             writer.writerow(rec)
             log.write(json.dumps({"slice_id": row["slice_id"], "region": rname, "step": s,
-                                  "edge": edge, "answer": text}) + "\n")
+                                  "edge": edge, "answer": text,
+                                  **getattr(model, "last", {})}) + "\n")
             fh.flush()
             log.flush()
         print(f"  {dataset}/{name}: {i + 1}/{len(rows)} {row['slice_id']}", flush=True)
@@ -263,6 +266,7 @@ def main(argv=None):
     ap.add_argument("--steps", type=float, nargs="+", default=list(STEPS))
     ap.add_argument("--regions", nargs="+", default=list(REGIONS), choices=list(REGIONS))
     ap.add_argument("--no-quantize", action="store_true", help="bf16 weights (16 GB)")
+    ap.add_argument("--max-new-tokens", type=int, default=2000)
     ap.add_argument("--resume", action="store_true")
     args = ap.parse_args(argv)
 
@@ -270,7 +274,8 @@ def main(argv=None):
     conds = conditions(args.steps, args.regions)
     done = done_keys(args.out) if args.resume else set()
     print(f"{len(rows)} slices x {len(conds)} conditions; {len(done)} queries already done", flush=True)
-    model = MedGemma2Model(quantize=not args.no_quantize)
+    model = MedGemma2Model(quantize=not args.no_quantize,
+                           max_new_tokens=args.max_new_tokens)
     new = not (args.resume and os.path.exists(args.out) and os.path.getsize(args.out))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w" if new else "a", newline="") as fh, \
