@@ -202,6 +202,23 @@ def brainsegfounder_runs_end_to_end_and_returns_a_zyx_mask():
 
 
 @test
+def chunked_window_attention_matches_monai_exactly():
+    import torch
+    from monai.networks.nets import SwinUNETR
+    torch.manual_seed(0)
+    kw = dict(in_channels=4, out_channels=3, feature_size=12, depths=(2, 2, 2, 2),
+              num_heads=(3, 6, 12, 24))
+    ref = SwinUNETR(**kw).eval()
+    chunked = SwinUNETR(**kw).eval()
+    chunked.load_state_dict(ref.state_dict())
+    fp._chunk_window_attention(chunked, chunk=5)  # odd chunk: crosses mask period
+    x = torch.randn(2, 4, 64, 64, 64)  # batch 2: shift mask must repeat per sample
+    with torch.no_grad():
+        a, b = ref(x), chunked(x)
+    assert torch.allclose(a, b, atol=1e-5), (a - b).abs().max()
+
+
+@test
 def swinunetr_baseline_shares_brainsegfounder_inference():
     assert fp.MODELS["swinunetr"].__mro__[1] is fp.BrainSegFounderModel
     m = fp.MODELS["swinunetr"](ckpt=None, device="cpu")

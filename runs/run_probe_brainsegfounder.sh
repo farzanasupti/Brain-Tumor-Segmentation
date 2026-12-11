@@ -1,5 +1,5 @@
 #!/bin/bash
-# BrainSegFounder 3D decoy-step probe; waits for runs/run_probe_3d.sh (the GPU is too small to share).
+# BrainSegFounder 3D decoy-step probe; waits for run_probe_3d.sh and run_probe_nnunet.sh (the GPU is too small to share).
 # Needs ~/.cache/brainsegfounder/model_weights_BRATS-finetune.pt (huggingface.co/smilelab/BrainSegFounder,
 # UK Biobank MTA terms). Relaunch from the repo root:
 #   setsid nohup systemd-inhibit --what=idle:sleep:handle-lid-switch --mode=block \
@@ -13,8 +13,9 @@ f=$R/runs/probe/brats3d_brainsegfounder.csv
 cd $R
 stage() { echo "[$(date '+%F %T')] $*"; }
 [ -s "$CKPT" ] || { stage "no BrainSegFounder checkpoint at $CKPT"; exit 1; }
-while pgrep -f "bash runs/run_probe_3d.sh" > /dev/null; do sleep 60; done
+while pgrep -f "bash runs/run_probe_(3d|nnunet).sh" > /dev/null; do sleep 60; done
 [ -s $f ] && exit 0
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 stage "brats3d brainsegfounder"
 $PY -u foundation_probe_3d.py --model brainsegfounder --out $f.part --resume 2>&1 | { grep -v -i -E "warn" || true; }
 mv $f.part $f

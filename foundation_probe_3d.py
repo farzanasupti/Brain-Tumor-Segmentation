@@ -252,6 +252,37 @@ def _patch_merging_a23c7f54():
     return PatchMergingA23C7F54
 
 
+def _chunk_window_attention(model, chunk=128):
+    """Run each WindowAttention over `chunk` windows at a time: same arithmetic, less memory.
+
+    MONAI materialises all windows' scores at once: at 128^3 the first stage has
+    ~1,000 windows x 3 heads x 343^2 floats = 1.3 GiB, which OOMs a 4 GB GPU.
+    Windows are independent, so slicing them (and the shift mask with them) changes
+    nothing but the peak.
+    """
+    from monai.networks.nets.swin_unetr import WindowAttention
+    for mod in model.modules():
+        if isinstance(mod, WindowAttention) and not hasattr(mod, "_full_forward"):
+            mod._full_forward = mod.forward
+
+            def forward(x, mask, _m=mod):
+                if x.shape[0] <= chunk:
+                    return _m._full_forward(x, mask)
+                nw = None if mask is None else mask.shape[0]
+                outs = []
+                for i in range(0, x.shape[0], chunk):
+                    j = min(i + chunk, x.shape[0])
+                    if mask is None:
+                        sub = None
+                    else:  # x is (batch * nw) windows, batch-major; mask is per window
+                        sub = mask[torch.arange(i, j, device=mask.device) % nw]
+                    outs.append(_m._full_forward(x[i:j], sub))
+                return torch.cat(outs)
+
+            mod.forward = forward
+    return model
+
+
 class BrainSegFounderModel:
     """BrainSegFounder (Cox et al. 2024, Medical Image Analysis), BraTS fine-tune.
 
@@ -303,7 +334,7 @@ class BrainSegFounderModel:
                 state = torch.load(ckpt, map_location="cpu", weights_only=True)
             state = state.get("state_dict", state)
             model.load_state_dict(state, strict=True)
-        self.model = model.to(device).eval()
+        self.model = _chunk_window_attention(model).to(device).eval()
         self.device = device
 
     def prepare(self, case):
