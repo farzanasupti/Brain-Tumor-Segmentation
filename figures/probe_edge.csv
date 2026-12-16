@@ -33,3 +33,7 @@ BrainSegFounder,3D,brats,core,1.5,0.0098,0.0084,0.0113
 BrainSegFounder,3D,brats,shell,1.5,0.0133,0.0099,0.0167
 SwinUNETR,3D,brats,core,1.5,0.0072,0.0064,0.0081
 SwinUNETR,3D,brats,shell,1.5,0.0280,0.0256,0.0306
+MedGemma 2,VLM,lgg,core,1.5,0.0576,0.0365,0.0806
+MedGemma 2,VLM,lgg,shell,1.5,0.1209,0.0833,0.1602
+MedGemma 2,VLM,brats,core,1.5,0.0275,0.0113,0.0435
+MedGemma 2,VLM,brats,shell,1.5,0.1048,0.0737,0.1364

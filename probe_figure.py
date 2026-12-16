@@ -7,8 +7,9 @@ told apart by colour and marker. Models whose CSV is missing (a 3D run still
 going, so only a .csv.part exists) are left out, so rerunning the script after
 a run ends adds its row.
 
-MedGemma 2 is not here: it answers with boxes, and box IoU is not on the
-Dice scale. Its numbers go in a separate table.
+MedGemma 2 answers with boxes, and box IoU is not on the Dice scale, so it
+gets its own pair of panels below, with its own axis: sharp minus feathered IoU
+of its box with the decoy region's box (parsed pairs; as medgemma_summary.py).
 
     python probe_figure.py --out figures/probe_edge.pdf
 """
@@ -64,7 +65,31 @@ def collect(step, col="dice_region_box"):
     return out
 
 
-def plot(rows, out, step):
+MEDGEMMA = [("lgg", "lgg_medgemma2.csv"), ("brats", "brats_medgemma2.csv")]
+
+
+def collect_medgemma(step):
+    """[("MedGemma 2", "VLM", dataset, region, (mean, lo, hi))] for the CSVs present."""
+    out = []
+    for ds, fname in MEDGEMMA:
+        path = os.path.join(PROBE, fname)
+        if not os.path.exists(path):
+            continue
+        rows = [r for r in csv.DictReader(open(path, newline=""))
+                if r["parse_ok"] == "1" and float(r["step"]) == step]
+        iou = {(r["slice_id"], r["region"], r["edge"]): (r["pid"], float(r["iou_region"]))
+               for r in rows}
+        for region in ("core", "shell"):
+            by_pid = {}
+            for (sid, reg, edge), (pid, v) in iou.items():
+                if reg == region and edge == "sharp" and (sid, reg, "feather") in iou:
+                    by_pid.setdefault(pid, []).append((sid, v - iou[(sid, reg, "feather")][1]))
+            if by_pid:
+                out.append(("MedGemma 2", "VLM", ds, region, boot_ci(by_pid, 1)))
+    return out
+
+
+def plot(rows, out, step, vlm=()):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -79,7 +104,31 @@ def plot(rows, out, step):
         y += 1
     plt.rcParams.update({"font.size": 8, "axes.edgecolor": "#666666",
                          "xtick.color": "#666666", "ytick.color": "#191919"})
-    fig, axes = plt.subplots(1, 2, figsize=(6.3, 0.24 * y + 0.9), sharey=True)
+    if vlm:
+        fig, grid = plt.subplots(2, 2, figsize=(6.3, 0.24 * y + 1.6), sharey="row",
+                                 gridspec_kw={"height_ratios": [y, 1.6], "hspace": 0.42})
+        axes, vaxes = grid[0], grid[1]
+    else:
+        fig, axes = plt.subplots(1, 2, figsize=(6.3, 0.24 * y + 0.9), sharey=True)
+        vaxes = ()
+    for ax, region in zip(vaxes, ("core", "shell")):
+        ax.axvline(0, color="#999999", lw=0.8, zorder=0)
+        ax.grid(axis="x", color="#e5e5e5", lw=0.6, zorder=0)
+        for lab, _, ds, reg, (m, lo, hi) in vlm:
+            if reg != region:
+                continue
+            off = -0.16 if ds == "lgg" else 0.16
+            colour, marker, _ = STYLE[ds]
+            ax.plot([lo, hi], [off] * 2, color=colour, lw=1.4, solid_capstyle="round")
+            ax.plot(m, off, marker, color=colour, ms=4.5, mec="white", mew=0.6)
+        ax.set_xlabel(f"sharp $-$ feathered, IoU to decoy box (s = {step:g})")
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(axis="y", length=0)
+        ax.set_ylim(0.5, -0.5)
+        ax.set_title(f"{region} decoy, box readout", fontsize=8.5)
+    if vlm:
+        vaxes[0].set_yticks([0], ["MedGemma 2"])
     for ax, region in zip(axes, ("core", "shell")):
         ax.axvline(0, color="#999999", lw=0.8, zorder=0)
         ax.grid(axis="x", color="#e5e5e5", lw=0.6, zorder=0)
@@ -102,7 +151,10 @@ def plot(rows, out, step):
                           mec="white", label=STYLE[k][2]) for k in ("lgg", "brats")]
     fig.legend(handles=handles, loc="upper center", ncol=2, frameon=False,
                bbox_to_anchor=(0.6, 1.0))
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    if not vlm:
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+    else:
+        fig.subplots_adjust(top=0.905)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     fig.savefig(out, bbox_inches="tight")
     if out.endswith(".pdf"):
@@ -115,13 +167,14 @@ def main(argv=None):
     ap.add_argument("--step", type=float, default=1.5)
     args = ap.parse_args(argv)
     rows = collect(args.step)
+    vlm = collect_medgemma(args.step)
     with open(os.path.splitext(args.out)[0] + ".csv", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["model", "group", "dataset", "region", "step", "mean", "lo", "hi"])
-        for lab, grp, ds, reg, (m, lo, hi) in rows:
+        for lab, grp, ds, reg, (m, lo, hi) in rows + vlm:
             w.writerow([lab, grp, ds, reg, args.step, f"{m:.4f}", f"{lo:.4f}", f"{hi:.4f}"])
-    plot(rows, args.out, args.step)
-    print(f"{len(rows)} points -> {args.out}")
+    plot(rows, args.out, args.step, vlm)
+    print(f"{len(rows)} + {len(vlm)} MedGemma points -> {args.out}")
 
 
 if __name__ == "__main__":
