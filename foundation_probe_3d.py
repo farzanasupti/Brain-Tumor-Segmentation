@@ -605,13 +605,23 @@ def main(argv=None):
     ap.add_argument("--manifest", default="data/brats3d/manifest.csv")
     ap.add_argument("--model", required=True, choices=sorted(MODELS))
     ap.add_argument("--limit", type=int, help="first N cases only (smoke test)")
+    ap.add_argument("--sample", type=int,
+                    help="a seeded random subset of N cases (after --limit), kept in manifest order")
+    ap.add_argument("--seed", type=int, default=0, help="seed for --sample")
+    ap.add_argument("--mirror", action="store_true",
+                    help="nnU-Net only: test-time mirroring over all three axes (8x the cost)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resume", action="store_true",
                     help="keep the finished cases already in --out and run only the rest")
     args = ap.parse_args(argv)
 
     rows = read_manifest(args.manifest)[: args.limit]
-    model = MODELS[args.model]()
+    if args.sample:
+        keep = set(np.random.default_rng(args.seed).choice(len(rows), args.sample, replace=False))
+        rows = [r for i, r in enumerate(rows) if i in keep]
+    if args.mirror and args.model != "nnunet":
+        ap.error("--mirror applies to --model nnunet only")
+    model = MODELS[args.model](mirror=True) if args.mirror else MODELS[args.model]()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     kept, done = resume_rows(args.out) if args.resume else ([], set())
     if done:
