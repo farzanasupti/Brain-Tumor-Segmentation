@@ -10,6 +10,7 @@ import numpy as np
 
 import foundation_probe as fp
 import threshold_control as tc
+import threshold_control_3d as tc3
 from test_foundation_probe import scene
 
 
@@ -42,7 +43,22 @@ def a_pixel_rule_scores_a_positive_shell_effect():
     assert len(e) == 1 and e[0] > 0, e
 
 
+def cropping_a_volume_changes_nothing():
+    rng = np.random.default_rng(0)
+    zz, yy, xx = np.mgrid[:80, :90, :84]
+    m = (zz - 30) ** 2 + (yy - 45) ** 2 + (xx - 60) ** 2 <= 12 ** 2
+    v = np.clip(rng.normal(100, 8, m.shape) + 25 * m, 1, 255).astype(np.uint8)
+    with tempfile.TemporaryDirectory() as d:
+        f = os.path.join(d, "v.npz")
+        np.savez(f, image=np.stack([v] * 4), flair_raw=v.astype(np.int16) * 3, label=m.astype(np.uint8),
+                 bbox=np.zeros((3, 2), int), affine=np.eye(4))
+        job = ("synthetic", dict(pid="p", file=f))
+        a, b = tc3.run_case(job), tc3.run_case(job, crop=False)
+        assert a == b and len(a) == 9 * 13, len(a)
+
+
 if __name__ == "__main__":
-    for t in (otsu_matches_opencv, masks_stay_inside_the_box, a_pixel_rule_scores_a_positive_shell_effect):
+    for t in (otsu_matches_opencv, masks_stay_inside_the_box, a_pixel_rule_scores_a_positive_shell_effect,
+              cropping_a_volume_changes_nothing):
         t()
         print("ok", t.__name__)
