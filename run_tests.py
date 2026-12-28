@@ -31,7 +31,9 @@ SUITES = {
     "test_training": ("torch", "cv2", "numpy"),
     "test_experiment": ("torch", "cv2", "numpy"),
     "test_foundation_probe": ("torch", "cv2", "numpy"),
-    "test_foundation_probe_3d": ("torch", "cv2", "numpy", "scipy"),
+    "test_foundation_probe_3d": ("torch", "cv2", "numpy", "scipy", "sklearn"),
+    "test_medgemma_probe": ("torch", "cv2", "numpy"),
+    "test_threshold_control": ("torch", "cv2", "numpy", "scipy"),
 }
 
 
