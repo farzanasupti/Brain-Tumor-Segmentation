@@ -8,12 +8,14 @@
 # mamba_ssm is deliberately absent: it compiles CUDA kernels against the
 # installed torch and cannot be resolved here. See backbones/swin_umamba.py.
 
-torch>=2.0
+# MONAI 1.6.2 does not import on torch 2.16 (no torch.jit.interface); 2.14 is tested.
+torch>=2.0,<2.15
 monai>=1.3
 einops>=0.7
 opencv-python-headless>=4.8
 numpy>=1.24
 scipy>=1.10
+scikit-learn>=1.3
 pandas>=2.0
 tqdm>=4.65
 h5py>=3.8

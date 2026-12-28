@@ -58,7 +58,9 @@ def cropping_a_volume_changes_nothing():
 
 
 if __name__ == "__main__":
-    for t in (otsu_matches_opencv, masks_stay_inside_the_box, a_pixel_rule_scores_a_positive_shell_effect,
-              cropping_a_volume_changes_nothing):
+    tests = (otsu_matches_opencv, masks_stay_inside_the_box, a_pixel_rule_scores_a_positive_shell_effect,
+             cropping_a_volume_changes_nothing)
+    for t in tests:
         t()
         print("ok", t.__name__)
+    print(f"\n{len(tests)}/{len(tests)} passed")
