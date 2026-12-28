@@ -8,9 +8,11 @@ import io
 import os
 import tempfile
 
+import cv2
 import numpy as np
 
 import medgemma_probe as mp
+from test_foundation_probe import scene
 
 RESULTS = []
 
@@ -110,12 +112,31 @@ class FakeModel:
         return [mp.tight_box(m)], "Final Answer: fake", 7
 
 
+def write_brats_like_set(d):
+    """Three synthetic patients, two picks each, laid out like data/brats."""
+    fields = ["slice_id", "pid", "z", "pick", "image", "mask", "height", "width", "tumor_pixels"]
+    path = os.path.join(d, "manifest.csv")
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=fields)
+        w.writeheader()
+        for p in (3, 1, 2):
+            for pick, r in (("max", 16), ("q25", 12)):
+                gray, m = scene(r=r)
+                sid = f"P{p}_{pick}"
+                image, mask = f"{sid}_image.png", f"{sid}_mask.png"
+                assert cv2.imwrite(os.path.join(d, image), gray)
+                assert cv2.imwrite(os.path.join(d, mask), m.astype(np.uint8) * 255)
+                w.writerow(dict(slice_id=sid, pid=f"P{p}", z=0, pick=pick, image=image, mask=mask,
+                                height=m.shape[0], width=m.shape[1], tumor_pixels=int(m.sum())))
+    return path
+
+
 @test
 def probe_writes_one_row_per_query_and_resume_skips_them():
-    rows = mp.select(mp.read_manifest("data/brats/manifest.csv"), pick="max", cases=2)
-    assert len(rows) == 2 and all(r["pick"] == "max" for r in rows)
     conds = mp.conditions([0, 1.5], ["core", "shell"])
     with tempfile.TemporaryDirectory() as d:
+        rows = mp.select(mp.read_manifest(write_brats_like_set(d)), pick="max", cases=2)
+        assert sorted(r["slice_id"] for r in rows) == ["P1_max", "P2_max"]
         out = os.path.join(d, "x.csv")
         with open(out, "w", newline="") as fh, open(out + ".jsonl", "w") as log:
             w = csv.DictWriter(fh, fieldnames=mp.FIELDS)
